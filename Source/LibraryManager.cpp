@@ -3,7 +3,7 @@
 
 namespace
 {
-    constexpr int databaseSchemaVersion = 2;
+    constexpr int databaseSchemaVersion = 3;
     constexpr int batchSize = 500;
 
     juce::String sqliteError(sqlite3* db, const juce::String& operation)
@@ -124,6 +124,84 @@ LibraryManager::~LibraryManager()
 juce::File LibraryManager::getDatabaseFile() const
 {
     return databaseFile;
+}
+
+LibraryManager::TestSample LibraryManager::getRandomTestSample(const juce::String& category) const
+{
+    TestSample sample;
+    sqlite3* db = nullptr;
+    if (sqlite3_open_v2(databaseFile.getFullPathName().toRawUTF8(), &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK)
+    {
+        if (db != nullptr) sqlite3_close(db);
+        return sample;
+    }
+
+    sqlite3_stmt* statement = nullptr;
+    const char* sql = "SELECT file_path, filename, classification, classification_confidence, manual_category, reviewed FROM samples WHERE classification=?1 AND reviewed=0 AND scan_state=1 ORDER BY RANDOM() LIMIT 1;";
+    if (sqlite3_prepare_v2(db, sql, -1, &statement, nullptr) == SQLITE_OK)
+    {
+        sqlite3_bind_text(statement, 1, category.toRawUTF8(), -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(statement) == SQLITE_ROW)
+        {
+            auto columnText = [statement](int index)
+            {
+                const auto* value = reinterpret_cast<const char*>(sqlite3_column_text(statement, index));
+                return value != nullptr ? juce::String::fromUTF8(value) : juce::String();
+            };
+            sample.path = columnText(0);
+            sample.filename = columnText(1);
+            sample.category = columnText(2);
+            sample.confidence = (float) sqlite3_column_double(statement, 3);
+            sample.manualCategory = columnText(4);
+            sample.reviewed = sqlite3_column_int(statement, 5) != 0;
+        }
+    }
+    if (statement != nullptr) sqlite3_finalize(statement);
+    sqlite3_close(db);
+    return sample;
+}
+
+bool LibraryManager::saveTestReview(const juce::String& path, const juce::String& expectedCategory) const
+{
+    sqlite3* db = nullptr;
+    if (sqlite3_open_v2(databaseFile.getFullPathName().toRawUTF8(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK)
+    {
+        if (db != nullptr) sqlite3_close(db);
+        return false;
+    }
+    sqlite3_stmt* statement = nullptr;
+    const char* sql = "UPDATE samples SET manual_category=?1, reviewed=1 WHERE file_path=?2;";
+    bool success = false;
+    if (sqlite3_prepare_v2(db, sql, -1, &statement, nullptr) == SQLITE_OK)
+    {
+        sqlite3_bind_text(statement, 1, expectedCategory.toRawUTF8(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(statement, 2, path.toRawUTF8(), -1, SQLITE_TRANSIENT);
+        success = sqlite3_step(statement) == SQLITE_DONE && sqlite3_changes(db) == 1;
+    }
+    if (statement != nullptr) sqlite3_finalize(statement);
+    sqlite3_close(db);
+    return success;
+}
+
+LibraryManager::ReviewStats LibraryManager::getReviewStats() const
+{
+    ReviewStats stats;
+    sqlite3* db = nullptr;
+    if (sqlite3_open_v2(databaseFile.getFullPathName().toRawUTF8(), &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK)
+    {
+        if (db != nullptr) sqlite3_close(db);
+        return stats;
+    }
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(db, "SELECT COUNT(*), SUM(CASE WHEN classification=manual_category THEN 1 ELSE 0 END) FROM samples WHERE reviewed=1;", -1, &statement, nullptr) == SQLITE_OK
+        && sqlite3_step(statement) == SQLITE_ROW)
+    {
+        stats.reviewed = sqlite3_column_int(statement, 0);
+        stats.correct = sqlite3_column_int(statement, 1);
+    }
+    if (statement != nullptr) sqlite3_finalize(statement);
+    sqlite3_close(db);
+    return stats;
 }
 
 bool LibraryManager::addRoot(const juce::File& folder)
@@ -270,7 +348,7 @@ void LibraryManager::run()
         if (versionQuery.valid() && sqlite3_step(versionQuery.get()) == SQLITE_ROW)
             currentSchemaVersion = sqlite3_column_int(versionQuery.get(), 0);
     }
-    if (currentSchemaVersion < databaseSchemaVersion)
+    if (currentSchemaVersion < 2)
     {
         const bool migrationOk =
             execute(db, "ALTER TABLE samples ADD COLUMN classification TEXT NOT NULL DEFAULT 'Unclassified';", error)
@@ -280,6 +358,23 @@ void LibraryManager::run()
         if (!migrationOk)
         {
             setStatus("SQLite migration error: " + error, 0, 0, 0);
+            sqlite3_close(db);
+            const juce::ScopedLock guard(lock);
+            scanning = false;
+            return;
+        }
+        currentSchemaVersion = 2;
+    }
+    if (currentSchemaVersion < 3)
+    {
+        const bool reviewMigrationOk =
+            execute(db, "ALTER TABLE samples ADD COLUMN manual_category TEXT NOT NULL DEFAULT '';", error)
+            && execute(db, "ALTER TABLE samples ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0;", error)
+            && execute(db, "CREATE INDEX IF NOT EXISTS idx_samples_classification ON samples(classification, reviewed);", error)
+            && execute(db, "PRAGMA user_version=3;", error);
+        if (!reviewMigrationOk)
+        {
+            setStatus("SQLite review migration error: " + error, 0, 0, 0);
             sqlite3_close(db);
             const juce::ScopedLock guard(lock);
             scanning = false;
