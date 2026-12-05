@@ -16,15 +16,12 @@ AudioClassification AudioClassifier::analyse(juce::AudioFormatReader& reader)
     if (reader.lengthInSamples == 0 || reader.sampleRate <= 0.0 || reader.numChannels == 0)
         return result;
 
-    const int count = (int) juce::jmin<int64>(maxAnalysisSamples,
-        (int64) std::ceil(reader.lengthInSamples * (44100.0 / reader.sampleRate)));
+    const int count = (int) juce::jmin<int64>(maxAnalysisSamples, reader.lengthInSamples);
     if (count < 128)
         return result;
 
     juce::AudioBuffer<float> buffer(1, count);
     buffer.clear();
-    const int sourceCount = (int) juce::jmin<int64>(reader.lengthInSamples,
-        (int64) std::ceil(count * (reader.sampleRate / 44100.0)));
     if (!reader.read(&buffer, 0, count, 0, true, true))
         return result;
 
@@ -32,9 +29,9 @@ AudioClassification AudioClassifier::analyse(juce::AudioFormatReader& reader)
     double total = 0.0, lowEnergy = 0.0, midEnergy = 0.0, highEnergy = 0.0;
     float peak = 0.0f;
     int crossings = 0;
-    float low = 0.0f, mid = 0.0f;
-    const float lowAlpha = 1.0f - std::exp(-2.0f * juce::MathConstants<float>::pi * 150.0f / 44100.0f);
-    const float midAlpha = 1.0f - std::exp(-2.0f * juce::MathConstants<float>::pi * 2500.0f / 44100.0f);
+    float lowFilter = 0.0f, midFilter = 0.0f;
+    const float lowAlpha = 1.0f - std::exp(-2.0f * juce::MathConstants<float>::pi * 150.0f / (float) reader.sampleRate);
+    const float midAlpha = 1.0f - std::exp(-2.0f * juce::MathConstants<float>::pi * 2500.0f / (float) reader.sampleRate);
     float previous = 0.0f;
     for (int i = 0; i < count; ++i)
     {
@@ -42,12 +39,11 @@ AudioClassification AudioClassifier::analyse(juce::AudioFormatReader& reader)
         const float magnitude = std::abs(sample);
         peak = juce::jmax(peak, magnitude);
         total += (double) sample * sample;
-        low += lowAlpha * (sample - low);
-        const float high = sample - mid;
-        mid += midAlpha * (sample - mid);
-        const float upper = sample - mid;
-        lowEnergy += (double) low * low;
-        midEnergy += (double) (mid - low) * (mid - low);
+        lowFilter += lowAlpha * (sample - lowFilter);
+        midFilter += midAlpha * (sample - midFilter);
+        const float upper = sample - midFilter;
+        lowEnergy += (double) lowFilter * lowFilter;
+        midEnergy += (double) (midFilter - lowFilter) * (midFilter - lowFilter);
         highEnergy += (double) upper * upper;
         if ((sample >= 0.0f) != (previous >= 0.0f)) ++crossings;
         previous = sample;
