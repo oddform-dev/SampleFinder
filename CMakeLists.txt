@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(SampleFinder VERSION 0.1.0 LANGUAGES CXX)
+project(SampleFinder VERSION 0.1.0 LANGUAGES C CXX)
 
 option(SAMPLEFINDER_BUILD_PLUGIN "Build the SampleFinder VST3 plugin" ON)
 include(CTest)
