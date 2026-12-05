@@ -329,11 +329,8 @@ void LibraryManager::run()
 
                 if ((rootFound % batchSize) == 0)
                 {
-                    totalFound += batchSize;
-                    totalFolders = totalFolders + rootFolders;
-                    totalIndexed += rootIndexed;
                     setStatus("Indexing... " + juce::String(rootFound) + " files in " + root.getFileName(),
-                              totalFound, totalFolders, totalIndexed);
+                              totalFound + rootFound, totalFolders + rootFolders, totalIndexed + rootIndexed);
                 }
             }
         }
@@ -366,9 +363,12 @@ void LibraryManager::run()
         else
             execute(db, "ROLLBACK;", error);
 
-        totalFound += rootFound % batchSize;
-        totalFolders += rootFolders;
-        totalIndexed += rootIndexed;
+        if (rootComplete)
+        {
+            totalFound += rootFound;
+            totalFolders += rootFolders;
+            totalIndexed += rootIndexed;
+        }
 
         if (!rootComplete)
             break;
