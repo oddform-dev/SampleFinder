@@ -1,8 +1,9 @@
 #include "LibraryManager.h"
+#include "AudioClassifier.h"
 
 namespace
 {
-    constexpr int databaseSchemaVersion = 1;
+    constexpr int databaseSchemaVersion = 2;
     constexpr int batchSize = 500;
 
     juce::String sqliteError(sqlite3* db, const juce::String& operation)
@@ -175,8 +176,7 @@ void LibraryManager::run()
         && execute(db, "CREATE TABLE IF NOT EXISTS library_roots (id INTEGER PRIMARY KEY, canonical_path TEXT NOT NULL UNIQUE, added_at INTEGER NOT NULL);", error)
         && execute(db, "CREATE TABLE IF NOT EXISTS samples (id INTEGER PRIMARY KEY, root_id INTEGER NOT NULL REFERENCES library_roots(id) ON DELETE CASCADE, file_path TEXT NOT NULL UNIQUE, filename TEXT NOT NULL, extension TEXT NOT NULL, file_size INTEGER NOT NULL, modified_time INTEGER NOT NULL, duration_frames INTEGER NOT NULL DEFAULT 0, sample_rate REAL NOT NULL DEFAULT 0, channels INTEGER NOT NULL DEFAULT 0, scan_state INTEGER NOT NULL DEFAULT 0, last_seen_scan TEXT NOT NULL);", error)
         && execute(db, "CREATE INDEX IF NOT EXISTS idx_samples_root ON samples(root_id);", error)
-        && execute(db, "CREATE INDEX IF NOT EXISTS idx_samples_filename ON samples(filename);", error)
-        && execute(db, "PRAGMA user_version=1;", error);
+        && execute(db, "CREATE INDEX IF NOT EXISTS idx_samples_filename ON samples(filename);", error);
 
     if (!schemaOk)
     {
@@ -185,6 +185,29 @@ void LibraryManager::run()
         const juce::ScopedLock guard(lock);
         scanning = false;
         return;
+    }
+
+    int currentSchemaVersion = 0;
+    {
+        Statement versionQuery(db, "PRAGMA user_version;");
+        if (versionQuery.valid() && sqlite3_step(versionQuery.get()) == SQLITE_ROW)
+            currentSchemaVersion = sqlite3_column_int(versionQuery.get(), 0);
+    }
+    if (currentSchemaVersion < databaseSchemaVersion)
+    {
+        const bool migrationOk =
+            execute(db, "ALTER TABLE samples ADD COLUMN classification TEXT NOT NULL DEFAULT 'Unclassified';", error)
+            && execute(db, "ALTER TABLE samples ADD COLUMN classification_confidence REAL NOT NULL DEFAULT 0;", error)
+            && execute(db, "ALTER TABLE samples ADD COLUMN analysis_version INTEGER NOT NULL DEFAULT 0;", error)
+            && execute(db, "PRAGMA user_version=2;", error);
+        if (!migrationOk)
+        {
+            setStatus("SQLite migration error: " + error, 0, 0, 0);
+            sqlite3_close(db);
+            const juce::ScopedLock guard(lock);
+            scanning = false;
+            return;
+        }
     }
 
     juce::AudioFormatManager formats;
@@ -226,8 +249,8 @@ void LibraryManager::run()
         }
         const auto rootId = sqlite3_column_int64(rootQuery.get(), 0);
 
-        Statement lookup(db, "SELECT file_size, modified_time FROM samples WHERE file_path=?1;");
-        Statement upsert(db, "INSERT INTO samples(root_id,file_path,filename,extension,file_size,modified_time,duration_frames,sample_rate,channels,scan_state,last_seen_scan) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) ON CONFLICT(file_path) DO UPDATE SET root_id=excluded.root_id,filename=excluded.filename,extension=excluded.extension,file_size=excluded.file_size,modified_time=excluded.modified_time,duration_frames=excluded.duration_frames,sample_rate=excluded.sample_rate,channels=excluded.channels,scan_state=excluded.scan_state,last_seen_scan=excluded.last_seen_scan;");
+        Statement lookup(db, "SELECT file_size, modified_time, analysis_version FROM samples WHERE file_path=?1;");
+        Statement upsert(db, "INSERT INTO samples(root_id,file_path,filename,extension,file_size,modified_time,duration_frames,sample_rate,channels,scan_state,last_seen_scan,classification,classification_confidence,analysis_version) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14) ON CONFLICT(file_path) DO UPDATE SET root_id=excluded.root_id,filename=excluded.filename,extension=excluded.extension,file_size=excluded.file_size,modified_time=excluded.modified_time,duration_frames=excluded.duration_frames,sample_rate=excluded.sample_rate,channels=excluded.channels,scan_state=excluded.scan_state,last_seen_scan=excluded.last_seen_scan,classification=excluded.classification,classification_confidence=excluded.classification_confidence,analysis_version=excluded.analysis_version;");
         Statement seen(db, "UPDATE samples SET last_seen_scan=?1 WHERE file_path=?2;");
         if (!lookup.valid() || !upsert.valid() || !seen.valid())
         {
@@ -280,7 +303,8 @@ void LibraryManager::run()
                 const auto lookupResult = sqlite3_step(lookup.get());
                 const bool unchanged = lookupResult == SQLITE_ROW
                     && sqlite3_column_int64(lookup.get(), 0) == size
-                    && sqlite3_column_int64(lookup.get(), 1) == modified;
+                    && sqlite3_column_int64(lookup.get(), 1) == modified
+                    && sqlite3_column_int(lookup.get(), 2) == AudioClassifier::analysisVersion;
 
                 if (unchanged)
                 {
@@ -301,6 +325,7 @@ void LibraryManager::run()
                     const auto duration = reader != nullptr ? reader->lengthInSamples : 0;
                     const auto sampleRate = reader != nullptr ? reader->sampleRate : 0.0;
                     const auto channels = reader != nullptr ? (int) reader->numChannels : 0;
+                    const auto classification = reader != nullptr ? AudioClassifier::analyse(*reader) : AudioClassification {};
                     const auto filename = child.getFileName();
                     const auto extension = child.getFileExtension().toLowerCase();
                     const auto state = reader != nullptr ? 1 : 2;
@@ -317,6 +342,9 @@ void LibraryManager::run()
                     sqlite3_bind_int(upsert.get(), 9, channels);
                     sqlite3_bind_int(upsert.get(), 10, state);
                     sqlite3_bind_text(upsert.get(), 11, scanToken.toRawUTF8(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_text(upsert.get(), 12, classification.category.toRawUTF8(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_double(upsert.get(), 13, classification.confidence);
+                    sqlite3_bind_int(upsert.get(), 14, reader != nullptr ? AudioClassifier::analysisVersion : 0);
 
                     if (sqlite3_step(upsert.get()) != SQLITE_DONE)
                     {
