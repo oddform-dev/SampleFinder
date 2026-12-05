@@ -81,6 +81,8 @@ void SampleFinderAudioProcessorEditor::refreshLibraryStatus()
         rootsText = "No folders selected yet.";
 
     rootsText << "\\nIndexed records: " << juce::String(snapshot.indexedFiles);
+    if (snapshot.classificationSummary.isNotEmpty())
+        rootsText << "\\nCategories: " << snapshot.classificationSummary;
     rootsText << "\\nDatabase: " << static_cast<SampleFinderAudioProcessor&>(*getAudioProcessor())
                                       .getLibraryManager().getDatabaseFile().getFullPathName();
     rootsLabel.setText(rootsText, juce::dontSendNotification);
