@@ -5,6 +5,22 @@
 class LibraryManager final : private juce::Thread
 {
 public:
+    struct TestSample
+    {
+        juce::String path;
+        juce::String filename;
+        juce::String category;
+        float confidence = 0.0f;
+        juce::String manualCategory;
+        bool reviewed = false;
+    };
+
+    struct ReviewStats
+    {
+        int reviewed = 0;
+        int correct = 0;
+    };
+
     struct Snapshot
     {
         juce::StringArray roots;
@@ -26,6 +42,9 @@ public:
     void startScan();
     void cancelScan();
     juce::File getDatabaseFile() const;
+    TestSample getRandomTestSample(const juce::String& category) const;
+    bool saveTestReview(const juce::String& path, const juce::String& expectedCategory) const;
+    ReviewStats getReviewStats() const;
 
 private:
     void run() override;
