@@ -135,43 +135,6 @@ bool LibraryManager::isSupportedAudioFile(const juce::File& file)
         || ext == ".flac" || ext == ".mp3" || ext == ".ogg";
 }
 
-bool LibraryManager::openDatabase(juce::String& error)
-{
-    if (!databaseFile.getParentDirectory().createDirectory())
-    {
-        error = "Cannot create SampleFinder data folder: " + databaseFile.getParentDirectory().getFullPathName();
-        return false;
-    }
-
-    sqlite3* db = nullptr;
-    const auto result = sqlite3_open_v2(databaseFile.getFullPathName().toRawUTF8(), &db,
-                                        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
-                                        nullptr);
-    if (result != SQLITE_OK)
-    {
-        error = sqliteError(db, "Cannot open local SQLite index");
-        if (db != nullptr) sqlite3_close(db);
-        return false;
-    }
-
-    sqlite3_busy_timeout(db, 5000);
-    if (!initialiseSchema(error))
-    {
-        sqlite3_close(db);
-        return false;
-    }
-
-    activeDatabase = db;
-    return true;
-}
-
-bool LibraryManager::initialiseSchema(juce::String& error)
-{
-    auto* db = activeDatabase;
-    juce::ignoreUnused(db);
-    return true;
-}
-
 void LibraryManager::run()
 {
     juce::StringArray rootCopy;
