@@ -20,8 +20,8 @@ if(SAMPLEFINDER_BUILD_PLUGIN)
         FetchContent_Populate(sqlite_amalgamation)
     endif()
 
-    add_library(samplefinder_sqlite STATIC ${sqlite_amalgamation_SOURCE_DIR}/sqlite-amalgamation-3500400/sqlite3.c)
-    target_include_directories(samplefinder_sqlite PUBLIC ${sqlite_amalgamation_SOURCE_DIR}/sqlite-amalgamation-3500400)
+    add_library(samplefinder_sqlite STATIC ${sqlite_amalgamation_SOURCE_DIR}/sqlite3.c)
+    target_include_directories(samplefinder_sqlite PUBLIC ${sqlite_amalgamation_SOURCE_DIR})
     target_compile_definitions(samplefinder_sqlite PRIVATE SQLITE_THREADSAFE=1 SQLITE_OMIT_LOAD_EXTENSION=1)
 
     juce_add_plugin(SampleFinder
