@@ -17,6 +17,6 @@ struct AudioClassification
 class AudioClassifier final
 {
 public:
-    static constexpr int analysisVersion = 1;
+    static constexpr int analysisVersion = 2;
     static AudioClassification analyse(juce::AudioFormatReader& reader);
 };
