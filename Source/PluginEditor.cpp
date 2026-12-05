@@ -3,7 +3,7 @@
 SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderAudioProcessor& p)
     : AudioProcessorEditor(&p)
 {
-    setSize(620, 500);
+    setSize(680, 540);
 
     title.setText("SAMPLE FINDER", juce::dontSendNotification);
     title.setFont(juce::Font(juce::FontOptions(25.0f, juce::Font::bold)));
@@ -80,6 +80,9 @@ void SampleFinderAudioProcessorEditor::refreshLibraryStatus()
     if (rootsText.isEmpty())
         rootsText = "No folders selected yet.";
 
+    rootsText << "\\nIndexed records: " << juce::String(snapshot.indexedFiles);
+    rootsText << "\\nDatabase: " << static_cast<SampleFinderAudioProcessor&>(*getAudioProcessor())
+                                      .getLibraryManager().getDatabaseFile().getFullPathName();
     rootsLabel.setText(rootsText, juce::dontSendNotification);
     scanButton.setButtonText(snapshot.scanning ? "CANCEL SCAN" : "SCAN LIBRARY");
     scanButton.setEnabled(!snapshot.roots.isEmpty() || snapshot.scanning);
@@ -103,7 +106,7 @@ void SampleFinderAudioProcessorEditor::resized()
     area.removeFromTop(12);
     addLibraryButton.setBounds(area.removeFromTop(36).removeFromLeft(180));
     area.removeFromTop(8);
-    rootsLabel.setBounds(area.removeFromTop(100));
+    rootsLabel.setBounds(area.removeFromTop(150));
     area.removeFromTop(8);
     scanButton.setBounds(area.removeFromTop(36).removeFromLeft(180));
     area.removeFromTop(16);
