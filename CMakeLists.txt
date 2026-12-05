@@ -27,6 +27,8 @@ if(SAMPLEFINDER_BUILD_PLUGIN)
         EDITOR_WANTS_KEYBOARD_FOCUS TRUE
         COPY_PLUGIN_AFTER_BUILD FALSE)
 
+    juce_generate_juce_header(SampleFinder)
+
     target_sources(SampleFinder PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp)
     target_compile_features(SampleFinder PRIVATE cxx_std_17)
     target_compile_definitions(SampleFinder PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
