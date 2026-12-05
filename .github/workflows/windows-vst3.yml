@@ -1,0 +1,47 @@
+name: Windows VST3
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-vst3-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Set up CMake and Ninja
+        uses: lukka/get-cmake@latest
+      - name: Configure
+        shell: pwsh
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSAMPLEFINDER_BUILD_PLUGIN=ON
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Run tests
+        run: ctest --test-dir build --build-config Release --output-on-failure
+      - name: Package VST3
+        shell: pwsh
+        run: |
+          $plugin = Get-ChildItem -Path build -Directory -Filter "*.vst3" -Recurse | Select-Object -First 1
+          if (-not $plugin) { throw "VST3 bundle not found in build output." }
+          Compress-Archive -Path $plugin.FullName -DestinationPath "SampleFinder-Windows-x64-VST3.zip" -Force
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SampleFinder-Windows-x64-VST3
+          path: SampleFinder-Windows-x64-VST3.zip
+          retention-days: 14
