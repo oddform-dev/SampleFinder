@@ -55,7 +55,10 @@ if(SAMPLEFINDER_BUILD_ENGINE_POC)
     FetchContent_Declare(onnxruntime
         URL https://github.com/microsoft/onnxruntime/releases/download/v${ONNXRUNTIME_VERSION}/onnxruntime-win-x64-${ONNXRUNTIME_VERSION}.zip
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-    FetchContent_MakeAvailable(onnxruntime)
+    FetchContent_GetProperties(onnxruntime)
+    if(NOT onnxruntime_POPULATED)
+        FetchContent_Populate(onnxruntime)
+    endif()
 
     find_path(ONNXRUNTIME_INCLUDE_DIR onnxruntime_cxx_api.h
         PATHS "${onnxruntime_SOURCE_DIR}/include" NO_DEFAULT_PATH REQUIRED)
