@@ -135,27 +135,37 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
 {
     juce::Array<SearchResult> results;
     error.clear();
-    if (!referenceFile.existsAsFile())
-    {
-        error = "Reference file does not exist.";
-        return results;
-    }
+    if (!referenceFile.existsAsFile()) { error = "Reference file does not exist."; return results; }
 
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(referenceFile));
-    if (reader == nullptr)
-    {
-        error = "Cannot decode reference audio. Try WAV, AIFF or FLAC.";
-        return results;
-    }
+    if (reader == nullptr) { error = "Cannot decode reference audio."; return results; }
 
     const auto reference = AudioClassifier::analyse(*reader);
-    if (!reference.analysed)
+    if (!reference.analysed) { error = "Reference analysis failed: file is silent or too short."; return results; }
+
+    auto inferCategory = [](const juce::String& path, const juce::String& stored)
     {
-        error = "Reference analysis failed: file is empty, too short or silent.";
-        return results;
-    }
+        const auto text = path.toLowerCase().replaceCharacter('-', ' ').replaceCharacter('_', ' ');
+        auto has = [&text](const juce::String& word)
+        {
+            return text.containsWholeWord(word) || text.contains(word);
+        };
+        // Filename/folder labels are strong hints for one-shot libraries and override the
+        // current coarse spectral classifier, which often confuses kicks and bass shots.
+        if (has("kick") || has("kicks")) return juce::String("Kick");
+        if (has("snare") || has("snares")) return juce::String("Snare");
+        if (has("clap") || has("claps")) return juce::String("Clap");
+        if (has("hihat") || has("hi hat") || has("hat") || has("hats")) return juce::String("Hi-hat");
+        if (has("bass") || has("808") || has("sub")) return juce::String("Bass");
+        if (has("perc") || has("percussion") || has("rim") || has("tom")) return juce::String("Percussion");
+        if (has("fx") || has("sfx") || has("impact") || has("riser")) return juce::String("Tonal / FX");
+        return stored.isNotEmpty() ? stored : juce::String("Unknown");
+    };
+
+    const auto referenceCategory = inferCategory(referenceFile.getFileNameWithoutExtension()
+        + " " + referenceFile.getParentDirectory().getFileName(), reference.category);
 
     sqlite3* db = nullptr;
     const auto openResult = sqlite3_open_v2(databaseFile.getFullPathName().toRawUTF8(), &db,
@@ -169,22 +179,19 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
     sqlite3_busy_timeout(db, 5000);
 
     sqlite3_stmt* countStatement = nullptr;
-    const char* countSql = "SELECT COUNT(*) FROM samples WHERE scan_state=1 AND feature_duration>0;";
-    if (sqlite3_prepare_v2(db, countSql, -1, &countStatement, nullptr) != SQLITE_OK)
+    if (sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM samples WHERE scan_state=1 AND feature_duration>0;", -1, &countStatement, nullptr) != SQLITE_OK)
     {
         error = "Cannot count indexed samples: " + sqliteError(db, "SQLite");
         sqlite3_close(db);
         return results;
     }
     int total = 0;
-    if (sqlite3_step(countStatement) == SQLITE_ROW)
-        total = sqlite3_column_int(countStatement, 0);
+    if (sqlite3_step(countStatement) == SQLITE_ROW) total = sqlite3_column_int(countStatement, 0);
     sqlite3_finalize(countStatement);
 
     sqlite3_stmt* statement = nullptr;
     const char* sql = "SELECT file_path, filename, classification, feature_low, feature_mid, feature_high, feature_duration, feature_crest, feature_zcr FROM samples WHERE scan_state=1 AND feature_duration>0;";
-    const auto prepareResult = sqlite3_prepare_v2(db, sql, -1, &statement, nullptr);
-    if (prepareResult != SQLITE_OK)
+    if (sqlite3_prepare_v2(db, sql, -1, &statement, nullptr) != SQLITE_OK)
     {
         error = "Cannot prepare search query: " + sqliteError(db, "SQLite");
         sqlite3_close(db);
@@ -194,6 +201,7 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
     struct Candidate { SearchResult result; float distance = 1.0f; };
     std::vector<Candidate> candidates;
     candidates.reserve((size_t) juce::jmax(0, total));
+    const auto referencePath = referenceFile.getFullPathName();
     int processed = 0;
     int stepResult = SQLITE_OK;
     while ((stepResult = sqlite3_step(statement)) == SQLITE_ROW)
@@ -203,6 +211,23 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
             const auto* v = reinterpret_cast<const char*>(sqlite3_column_text(statement, col));
             return v != nullptr ? juce::String::fromUTF8(v) : juce::String();
         };
+        const auto path = str(0);
+        ++processed;
+        if (path.compareIgnoreCase(referencePath) == 0)
+        {
+            if (progress && (processed % 256) == 0) progress(processed, total);
+            continue;
+        }
+
+        const auto candidateCategory = inferCategory(path, str(2));
+        // Exact Match and Similar Vibe both stay within the same sound family. Similar Vibe
+        // changes timbre weighting, not the semantic class, preventing tonal shots in kick results.
+        if (candidateCategory != referenceCategory)
+        {
+            if (progress && (processed % 256) == 0) progress(processed, total);
+            continue;
+        }
+
         const float low = (float) sqlite3_column_double(statement, 3);
         const float mid = (float) sqlite3_column_double(statement, 4);
         const float high = (float) sqlite3_column_double(statement, 5);
@@ -212,43 +237,39 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
 
         const float bandDistance = std::abs(low - reference.lowRatio) + std::abs(mid - reference.midRatio)
                                  + std::abs(high - reference.highRatio);
-        const float durationDistance = std::abs(std::log1p(duration) - std::log1p(reference.durationSeconds)) / 3.0f;
-        const float transientDistance = std::min(1.0f, std::abs(crest - reference.crestFactor) / 12.0f);
-        const float noiseDistance = std::min(1.0f, std::abs(zcr - reference.zeroCrossingRate) * 5.0f);
+        const float durationDistance = std::min(1.0f, std::abs(std::log1p(duration) - std::log1p(reference.durationSeconds)) / 2.0f);
+        const float transientDistance = std::min(1.0f, std::abs(crest - reference.crestFactor) / 8.0f);
+        const float noiseDistance = std::min(1.0f, std::abs(zcr - reference.zeroCrossingRate) * 4.0f);
         const float distance = similarVibe
-            ? 0.48f * bandDistance + 0.20f * durationDistance + 0.18f * transientDistance + 0.14f * noiseDistance
-            : 0.62f * bandDistance + 0.18f * durationDistance + 0.12f * transientDistance + 0.08f * noiseDistance;
+            ? 0.42f * bandDistance + 0.22f * durationDistance + 0.22f * transientDistance + 0.14f * noiseDistance
+            : 0.58f * bandDistance + 0.18f * durationDistance + 0.16f * transientDistance + 0.08f * noiseDistance;
 
         Candidate candidate;
-        candidate.result.path = str(0);
+        candidate.result.path = path;
         candidate.result.filename = str(1);
-        candidate.result.category = str(2);
+        candidate.result.category = candidateCategory;
         candidate.result.durationSeconds = duration;
         candidate.distance = distance;
         candidates.push_back(std::move(candidate));
-        ++processed;
-        if (progress && ((processed % 256) == 0 || processed == total))
-            progress(processed, total);
+        if (progress && (processed % 256) == 0) progress(processed, total);
     }
     if (stepResult != SQLITE_DONE)
         error = "Search query failed after " + juce::String(processed) + " records: " + sqliteError(db, "SQLite");
-
     sqlite3_finalize(statement);
     sqlite3_close(db);
-    if (error.isNotEmpty())
-        return results;
+    if (error.isNotEmpty()) return results;
 
     std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
     const int count = juce::jmin(limit, (int) candidates.size());
     for (int i = 0; i < count; ++i)
     {
-        candidates[(size_t)i].result.score = juce::jlimit(0.0f, 100.0f, 100.0f * (1.0f - candidates[(size_t)i].distance / 2.0f));
+        // Exponential mapping is deliberately conservative; this is a ranking score, not a probability.
+        candidates[(size_t)i].result.score = 100.0f * std::exp(-2.2f * candidates[(size_t)i].distance);
         results.add(candidates[(size_t)i].result);
     }
-    if (progress)
-        progress(total, total);
-    if (total == 0)
-        error = "The index contains no analysed audio samples. Run Scan Library first.";
+    if (progress) progress(total, total);
+    if (total == 0) error = "The index contains no analysed audio samples. Run Scan Library first.";
+    else if (results.isEmpty()) error = "No matches in category " + referenceCategory + ". Check sample names or choose Similar Vibe.";
     return results;
 }
 
