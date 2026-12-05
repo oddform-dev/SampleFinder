@@ -6,6 +6,7 @@
 - Library manager: manages explicitly selected roots and enumerates files.
 - Audio decoder: decodes supported files to a common analysis representation.
 - Feature extractor: deterministic, versioned compact descriptors.
+- Audio classifier v1: local heuristic labels (Kick, Hi-hat, Clap, Snare, Percussion, Bass, Tonal / FX, Unknown); confidence is a heuristic score, not a calibrated probability.
 - Local index: SQLite metadata and descriptor blobs.
 - Search engine: candidate filtering and mode-specific ranking.
 - Preview/export service: audition and DAW drag-out.
@@ -21,7 +22,7 @@
 
 `folders(id, root_id, relative_path)` with unique `(root_id, relative_path)`
 
-`samples(id, folder_id, filename, extension, file_size, modified_time, duration_frames, sample_rate, channels, analysis_version, feature_blob, scan_state)` with unique `(folder_id, filename)`
+`samples(id, folder_id, filename, extension, file_size, modified_time, duration_frames, sample_rate, channels, classification, classification_confidence, analysis_version, feature_blob, scan_state)` with unique `(folder_id, filename)`
 
 Prefer normalized root + relative folder + filename over repeating full paths. Use prepared statements, foreign keys, explicit schema migrations and batched transactions.
 
@@ -36,3 +37,6 @@ Local database outside plugin bundle. Never store audio bytes. WAL only if measu
 
 ## Build
 CMake; pin JUCE and dependencies; GitHub Actions Windows x64 Release build; package VST3 artifact. FL Studio acceptance is manual.
+
+## Classification v1 limitations
+The first classifier is a deterministic signal-statistics baseline, not a trained model. It analyses at most the first two seconds and uses broad frequency-band energy, crest factor, zero-crossing rate and duration. Its labels are provisional and must be evaluated against a manually labelled sample set before being used as hard search filters. Search should retain an Unknown/low-confidence path and allow manual correction in a later milestone.
