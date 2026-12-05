@@ -28,8 +28,6 @@ public:
 
 private:
     void run() override;
-    bool openDatabase(juce::String& error);
-    bool initialiseSchema(juce::String& error);
     bool scanRoot(const juce::File& root, juce::AudioFormatManager& formats,
                   sqlite3* database, const juce::String& scanToken);
     static bool isSupportedAudioFile(const juce::File& file);
