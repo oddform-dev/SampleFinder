@@ -13,6 +13,7 @@ public:
         int foldersVisited = 0;
         int indexedFiles = 0;
         bool scanning = false;
+        juce::String classificationSummary;
     };
 
     LibraryManager();
@@ -40,6 +41,7 @@ private:
     int foldersVisited = 0;
     int indexedFiles = 0;
     bool scanning = false;
+    juce::String classificationSummary;
     juce::File databaseFile;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LibraryManager)
