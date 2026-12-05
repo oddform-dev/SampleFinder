@@ -35,7 +35,8 @@ public:
     void startScan();
     void cancelScan();
     juce::File getDatabaseFile() const;
-    juce::Array<SearchResult> searchSimilar(const juce::File& referenceFile, bool similarVibe, int limit = 20) const;
+    juce::Array<SearchResult> searchSimilar(const juce::File& referenceFile, bool similarVibe, int limit,
+        std::function<void(int, int)> progress, juce::String& error) const;
 
 private:
     void run() override;
