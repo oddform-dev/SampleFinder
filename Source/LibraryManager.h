@@ -33,6 +33,9 @@ private:
                   sqlite3* database, const juce::String& scanToken);
     static bool isSupportedAudioFile(const juce::File& file);
     void setStatus(const juce::String& text, int found, int folders, int indexed);
+    void loadSavedRoots();
+    void saveRoots() const;
+    juce::File getRootsFile() const;
 
     mutable juce::CriticalSection lock;
     juce::StringArray roots;
