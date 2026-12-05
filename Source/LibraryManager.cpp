@@ -3,7 +3,7 @@
 
 namespace
 {
-    constexpr int databaseSchemaVersion = 3;
+    constexpr int databaseSchemaVersion = 4;
     constexpr int batchSize = 500;
 
     juce::String sqliteError(sqlite3* db, const juce::String& operation)
@@ -126,82 +126,74 @@ juce::File LibraryManager::getDatabaseFile() const
     return databaseFile;
 }
 
-LibraryManager::TestSample LibraryManager::getRandomTestSample(const juce::String& category) const
+juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(const juce::File& referenceFile, bool similarVibe, int limit) const
 {
-    TestSample sample;
+    juce::Array<SearchResult> results;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(referenceFile));
+    if (reader == nullptr)
+        return results;
+
+    const auto reference = AudioClassifier::analyse(*reader);
+    if (!reference.analysed)
+        return results;
+
     sqlite3* db = nullptr;
     if (sqlite3_open_v2(databaseFile.getFullPathName().toRawUTF8(), &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK)
     {
         if (db != nullptr) sqlite3_close(db);
-        return sample;
+        return results;
     }
 
     sqlite3_stmt* statement = nullptr;
-    const char* sql = "SELECT file_path, filename, classification, classification_confidence, manual_category, reviewed FROM samples WHERE classification=?1 AND reviewed=0 AND scan_state=1 ORDER BY RANDOM() LIMIT 1;";
+    const char* sql = "SELECT file_path, filename, classification, feature_low, feature_mid, feature_high, feature_duration, feature_crest, feature_zcr FROM samples WHERE scan_state=1 AND feature_duration>0;";
     if (sqlite3_prepare_v2(db, sql, -1, &statement, nullptr) == SQLITE_OK)
     {
-        sqlite3_bind_text(statement, 1, category.toRawUTF8(), -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(statement) == SQLITE_ROW)
+        struct Candidate { SearchResult result; float distance = 1.0f; };
+        std::vector<Candidate> candidates;
+        while (sqlite3_step(statement) == SQLITE_ROW)
         {
-            auto columnText = [statement](int index)
+            auto str = [statement](int col)
             {
-                const auto* value = reinterpret_cast<const char*>(sqlite3_column_text(statement, index));
-                return value != nullptr ? juce::String::fromUTF8(value) : juce::String();
+                const auto* v = reinterpret_cast<const char*>(sqlite3_column_text(statement, col));
+                return v != nullptr ? juce::String::fromUTF8(v) : juce::String();
             };
-            sample.path = columnText(0);
-            sample.filename = columnText(1);
-            sample.category = columnText(2);
-            sample.confidence = (float) sqlite3_column_double(statement, 3);
-            sample.manualCategory = columnText(4);
-            sample.reviewed = sqlite3_column_int(statement, 5) != 0;
+            const float low = (float) sqlite3_column_double(statement, 3);
+            const float mid = (float) sqlite3_column_double(statement, 4);
+            const float high = (float) sqlite3_column_double(statement, 5);
+            const float duration = (float) sqlite3_column_double(statement, 6);
+            const float crest = (float) sqlite3_column_double(statement, 7);
+            const float zcr = (float) sqlite3_column_double(statement, 8);
+
+            const float bandDistance = std::abs(low - reference.lowRatio) + std::abs(mid - reference.midRatio)
+                                     + std::abs(high - reference.highRatio);
+            const float durationDistance = std::abs(std::log1p(duration) - std::log1p(reference.durationSeconds)) / 3.0f;
+            const float transientDistance = std::min(1.0f, std::abs(crest - reference.crestFactor) / 12.0f);
+            const float noiseDistance = std::min(1.0f, std::abs(zcr - reference.zeroCrossingRate) * 5.0f);
+            const float distance = similarVibe
+                ? 0.48f * bandDistance + 0.20f * durationDistance + 0.18f * transientDistance + 0.14f * noiseDistance
+                : 0.62f * bandDistance + 0.18f * durationDistance + 0.12f * transientDistance + 0.08f * noiseDistance;
+
+            Candidate candidate;
+            candidate.result.path = str(0);
+            candidate.result.filename = str(1);
+            candidate.result.category = str(2);
+            candidate.result.durationSeconds = duration;
+            candidate.distance = distance;
+            candidates.push_back(std::move(candidate));
+        }
+        std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
+        const int count = juce::jmin(limit, (int) candidates.size());
+        for (int i = 0; i < count; ++i)
+        {
+            candidates[(size_t)i].result.score = juce::jlimit(0.0f, 100.0f, 100.0f * (1.0f - candidates[(size_t)i].distance / 2.0f));
+            results.add(candidates[(size_t)i].result);
         }
     }
     if (statement != nullptr) sqlite3_finalize(statement);
     sqlite3_close(db);
-    return sample;
-}
-
-bool LibraryManager::saveTestReview(const juce::String& path, const juce::String& expectedCategory) const
-{
-    sqlite3* db = nullptr;
-    if (sqlite3_open_v2(databaseFile.getFullPathName().toRawUTF8(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK)
-    {
-        if (db != nullptr) sqlite3_close(db);
-        return false;
-    }
-    sqlite3_stmt* statement = nullptr;
-    const char* sql = "UPDATE samples SET manual_category=?1, reviewed=1 WHERE file_path=?2;";
-    bool success = false;
-    if (sqlite3_prepare_v2(db, sql, -1, &statement, nullptr) == SQLITE_OK)
-    {
-        sqlite3_bind_text(statement, 1, expectedCategory.toRawUTF8(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(statement, 2, path.toRawUTF8(), -1, SQLITE_TRANSIENT);
-        success = sqlite3_step(statement) == SQLITE_DONE && sqlite3_changes(db) == 1;
-    }
-    if (statement != nullptr) sqlite3_finalize(statement);
-    sqlite3_close(db);
-    return success;
-}
-
-LibraryManager::ReviewStats LibraryManager::getReviewStats() const
-{
-    ReviewStats stats;
-    sqlite3* db = nullptr;
-    if (sqlite3_open_v2(databaseFile.getFullPathName().toRawUTF8(), &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK)
-    {
-        if (db != nullptr) sqlite3_close(db);
-        return stats;
-    }
-    sqlite3_stmt* statement = nullptr;
-    if (sqlite3_prepare_v2(db, "SELECT COUNT(*), SUM(CASE WHEN classification=manual_category THEN 1 ELSE 0 END) FROM samples WHERE reviewed=1;", -1, &statement, nullptr) == SQLITE_OK
-        && sqlite3_step(statement) == SQLITE_ROW)
-    {
-        stats.reviewed = sqlite3_column_int(statement, 0);
-        stats.correct = sqlite3_column_int(statement, 1);
-    }
-    if (statement != nullptr) sqlite3_finalize(statement);
-    sqlite3_close(db);
-    return stats;
+    return results;
 }
 
 bool LibraryManager::addRoot(const juce::File& folder)
@@ -382,6 +374,26 @@ void LibraryManager::run()
         }
     }
 
+    if (currentSchemaVersion < 4)
+    {
+        const bool featureMigrationOk =
+            execute(db, "ALTER TABLE samples ADD COLUMN feature_low REAL NOT NULL DEFAULT 0;", error)
+            && execute(db, "ALTER TABLE samples ADD COLUMN feature_mid REAL NOT NULL DEFAULT 0;", error)
+            && execute(db, "ALTER TABLE samples ADD COLUMN feature_high REAL NOT NULL DEFAULT 0;", error)
+            && execute(db, "ALTER TABLE samples ADD COLUMN feature_duration REAL NOT NULL DEFAULT 0;", error)
+            && execute(db, "ALTER TABLE samples ADD COLUMN feature_crest REAL NOT NULL DEFAULT 0;", error)
+            && execute(db, "ALTER TABLE samples ADD COLUMN feature_zcr REAL NOT NULL DEFAULT 0;", error)
+            && execute(db, "PRAGMA user_version=4;", error);
+        if (!featureMigrationOk)
+        {
+            setStatus("SQLite feature migration error: " + error, 0, 0, 0);
+            sqlite3_close(db);
+            const juce::ScopedLock guard(lock);
+            scanning = false;
+            return;
+        }
+    }
+
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
 
@@ -422,7 +434,7 @@ void LibraryManager::run()
         const auto rootId = sqlite3_column_int64(rootQuery.get(), 0);
 
         Statement lookup(db, "SELECT file_size, modified_time, analysis_version FROM samples WHERE file_path=?1;");
-        Statement upsert(db, "INSERT INTO samples(root_id,file_path,filename,extension,file_size,modified_time,duration_frames,sample_rate,channels,scan_state,last_seen_scan,classification,classification_confidence,analysis_version) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14) ON CONFLICT(file_path) DO UPDATE SET root_id=excluded.root_id,filename=excluded.filename,extension=excluded.extension,file_size=excluded.file_size,modified_time=excluded.modified_time,duration_frames=excluded.duration_frames,sample_rate=excluded.sample_rate,channels=excluded.channels,scan_state=excluded.scan_state,last_seen_scan=excluded.last_seen_scan,classification=excluded.classification,classification_confidence=excluded.classification_confidence,analysis_version=excluded.analysis_version,manual_category='',reviewed=0;");
+        Statement upsert(db, "INSERT INTO samples(root_id,file_path,filename,extension,file_size,modified_time,duration_frames,sample_rate,channels,scan_state,last_seen_scan,classification,classification_confidence,analysis_version,feature_low,feature_mid,feature_high,feature_duration,feature_crest,feature_zcr) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20) ON CONFLICT(file_path) DO UPDATE SET root_id=excluded.root_id,filename=excluded.filename,extension=excluded.extension,file_size=excluded.file_size,modified_time=excluded.modified_time,duration_frames=excluded.duration_frames,sample_rate=excluded.sample_rate,channels=excluded.channels,scan_state=excluded.scan_state,last_seen_scan=excluded.last_seen_scan,classification=excluded.classification,classification_confidence=excluded.classification_confidence,analysis_version=excluded.analysis_version,feature_low=excluded.feature_low,feature_mid=excluded.feature_mid,feature_high=excluded.feature_high,feature_duration=excluded.feature_duration,feature_crest=excluded.feature_crest,feature_zcr=excluded.feature_zcr;");
         Statement seen(db, "UPDATE samples SET last_seen_scan=?1 WHERE file_path=?2;");
         if (!lookup.valid() || !upsert.valid() || !seen.valid())
         {
@@ -517,6 +529,12 @@ void LibraryManager::run()
                     sqlite3_bind_text(upsert.get(), 12, classification.category.toRawUTF8(), -1, SQLITE_TRANSIENT);
                     sqlite3_bind_double(upsert.get(), 13, classification.confidence);
                     sqlite3_bind_int(upsert.get(), 14, reader != nullptr ? AudioClassifier::analysisVersion : 0);
+                    sqlite3_bind_double(upsert.get(), 15, classification.lowRatio);
+                    sqlite3_bind_double(upsert.get(), 16, classification.midRatio);
+                    sqlite3_bind_double(upsert.get(), 17, classification.highRatio);
+                    sqlite3_bind_double(upsert.get(), 18, classification.durationSeconds);
+                    sqlite3_bind_double(upsert.get(), 19, classification.crestFactor);
+                    sqlite3_bind_double(upsert.get(), 20, classification.zeroCrossingRate);
 
                     if (sqlite3_step(upsert.get()) != SQLITE_DONE)
                     {
