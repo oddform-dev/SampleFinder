@@ -26,5 +26,6 @@ public:
     void setStateInformation(const void*, int) override;
     LibraryManager& getLibraryManager() noexcept { return libraryManager; }
 private:
+    LibraryManager libraryManager;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleFinderAudioProcessor)
 };
