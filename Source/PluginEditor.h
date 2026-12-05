@@ -17,6 +17,7 @@ private:
     void runSearch();
     void playResult(int index);
     void refreshResults();
+    SampleFinderAudioProcessor& getProcessor() const;
 
     juce::Label title, status, rootsLabel, referenceLabel, resultsHeading;
     juce::TextButton addLibraryButton { "ADD LIBRARY" };
