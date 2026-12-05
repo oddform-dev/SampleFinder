@@ -97,7 +97,7 @@ juce::StringArray LibraryManager::getRoots() const
 LibraryManager::Snapshot LibraryManager::getSnapshot() const
 {
     const juce::ScopedLock guard(lock);
-    return { roots, statusText, filesFound, foldersVisited, indexedFiles, scanning };
+    return { roots, statusText, filesFound, foldersVisited, indexedFiles, scanning, classificationSummary };
 }
 
 void LibraryManager::setStatus(const juce::String& text, int found, int folders, int indexed)
@@ -400,6 +400,26 @@ void LibraryManager::run()
 
         if (!rootComplete)
             break;
+    }
+
+    juce::String summary;
+    {
+        Statement summaryQuery(db, "SELECT classification, COUNT(*) FROM samples GROUP BY classification ORDER BY COUNT(*) DESC;");
+        if (summaryQuery.valid())
+        {
+            while (sqlite3_step(summaryQuery.get()) == SQLITE_ROW)
+            {
+                const auto* name = reinterpret_cast<const char*>(sqlite3_column_text(summaryQuery.get(), 0));
+                const auto count = sqlite3_column_int64(summaryQuery.get(), 1);
+                if (summary.isNotEmpty()) summary << "   |   ";
+                summary << (name != nullptr ? juce::String::fromUTF8(name) : "Unknown")
+                        << ": " << juce::String((int64) count);
+            }
+        }
+    }
+    {
+        const juce::ScopedLock guard(lock);
+        classificationSummary = summary;
     }
 
     sqlite3_close(db);
