@@ -25,7 +25,14 @@ public:
     void getStateInformation(juce::MemoryBlock&) override;
     void setStateInformation(const void*, int) override;
     LibraryManager& getLibraryManager() noexcept { return libraryManager; }
+    bool loadPreviewFile(const juce::File& file);
+    void stopPreview();
+    bool isPreviewPlaying() const noexcept { return previewTransport.isPlaying(); }
 private:
     LibraryManager libraryManager;
+    juce::AudioFormatManager previewFormats;
+    juce::AudioTransportSource previewTransport;
+    std::unique_ptr<juce::AudioFormatReaderSource> previewReaderSource;
+    juce::AudioBuffer<float> previewBuffer;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleFinderAudioProcessor)
 };
