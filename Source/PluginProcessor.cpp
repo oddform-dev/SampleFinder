@@ -10,7 +10,7 @@ SampleFinderAudioProcessor::SampleFinderAudioProcessor()
 void SampleFinderAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     previewTransport.prepareToPlay(samplesPerBlock, sampleRate);
-    previewBuffer.setSize(2, samplesPerBlock, false, false, true);
+    previewBuffer.setSize(2, juce::jmax(samplesPerBlock, 65536), false, false, true);
 }
 
 void SampleFinderAudioProcessor::releaseResources()
@@ -23,8 +23,8 @@ void SampleFinderAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
     juce::ScopedNoDenormals noDenormals;
     if (previewTransport.isPlaying())
     {
-        if (previewBuffer.getNumSamples() < buffer.getNumSamples())
-            previewBuffer.setSize(2, buffer.getNumSamples(), false, false, true);
+        if (buffer.getNumSamples() > previewBuffer.getNumSamples())
+            return;
         previewBuffer.clear();
         juce::AudioSourceChannelInfo info(&previewBuffer, 0, buffer.getNumSamples());
         previewTransport.getNextAudioBlock(info);
@@ -42,8 +42,9 @@ bool SampleFinderAudioProcessor::loadPreviewFile(const juce::File& file)
     previewTransport.stop();
     previewTransport.setSource(nullptr);
     previewReaderSource.reset();
+    const auto sourceSampleRate = reader->sampleRate;
     previewReaderSource = std::make_unique<juce::AudioFormatReaderSource>(reader.release(), true);
-    previewTransport.setSource(previewReaderSource.get(), 0, nullptr, previewReaderSource->getAudioFormatReader()->sampleRate);
+    previewTransport.setSource(previewReaderSource.get(), 0, nullptr, sourceSampleRate);
     previewTransport.setPosition(0.0);
     previewTransport.start();
     return true;
