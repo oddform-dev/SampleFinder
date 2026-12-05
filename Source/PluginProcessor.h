@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "LibraryManager.h"
 
 class SampleFinderAudioProcessor final : public juce::AudioProcessor
 {
@@ -23,6 +24,7 @@ public:
     void changeProgramName(int, const juce::String&) override {}
     void getStateInformation(juce::MemoryBlock&) override;
     void setStateInformation(const void*, int) override;
+    LibraryManager& getLibraryManager() noexcept { return libraryManager; }
 private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleFinderAudioProcessor)
 };
