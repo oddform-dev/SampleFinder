@@ -5,20 +5,13 @@
 class LibraryManager final : private juce::Thread
 {
 public:
-    struct TestSample
+    struct SearchResult
     {
         juce::String path;
         juce::String filename;
         juce::String category;
-        float confidence = 0.0f;
-        juce::String manualCategory;
-        bool reviewed = false;
-    };
-
-    struct ReviewStats
-    {
-        int reviewed = 0;
-        int correct = 0;
+        float score = 0.0f;
+        double durationSeconds = 0.0;
     };
 
     struct Snapshot
@@ -42,9 +35,7 @@ public:
     void startScan();
     void cancelScan();
     juce::File getDatabaseFile() const;
-    TestSample getRandomTestSample(const juce::String& category) const;
-    bool saveTestReview(const juce::String& path, const juce::String& expectedCategory) const;
-    ReviewStats getReviewStats() const;
+    juce::Array<SearchResult> searchSimilar(const juce::File& referenceFile, bool similarVibe, int limit = 20) const;
 
 private:
     void run() override;
