@@ -2,17 +2,23 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 #include <vector>
+#include <atomic>
 
-class SampleFinderAudioProcessorEditor final : public juce::AudioProcessorEditor, private juce::Timer
+class SampleFinderAudioProcessorEditor final : public juce::AudioProcessorEditor,
+    private juce::Timer, private juce::Thread, public juce::FileDragAndDropTarget
 {
 public:
     explicit SampleFinderAudioProcessorEditor(SampleFinderAudioProcessor&);
+    ~SampleFinderAudioProcessorEditor() override;
     void paint(juce::Graphics&) override;
     void resized() override;
     void timerCallback() override;
     void refreshLibraryStatus();
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void filesDropped(const juce::StringArray& files, int x, int y) override;
 
 private:
+    void run() override;
     void loadReference(const juce::File& file);
     void runSearch();
     void playResult(int index);
@@ -27,8 +33,17 @@ private:
     juce::TextButton stopButton { "STOP" };
     juce::ComboBox searchMode;
     juce::TextButton searchButton { "FIND SIMILAR SAMPLES" };
-    std::vector<std::unique_ptr<juce::TextButton>> resultButtons;
+    juce::ProgressBar searchProgressBar { progressValue };
+    double progressValue = 0.0;
+    std::atomic<int> processedSamples { 0 };
+    std::atomic<int> totalSamples { 0 };
+    bool searchWasRunning = false;
+    bool searchFinished = false;
+    juce::String searchError;
+    juce::File searchReference;
+    bool searchSimilarVibe = false;
     juce::Array<LibraryManager::SearchResult> searchResults;
+    std::vector<std::unique_ptr<juce::TextButton>> resultButtons;
     juce::File referenceFile;
     std::unique_ptr<juce::FileChooser> folderChooser, referenceChooser;
 
