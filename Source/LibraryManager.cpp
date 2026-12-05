@@ -56,23 +56,49 @@ juce::File LibraryManager::getRootsFile() const
 void LibraryManager::loadSavedRoots()
 {
     const auto file = getRootsFile();
-    if (!file.existsAsFile())
-        return;
-
-    std::unique_ptr<juce::XmlElement> xml(juce::XmlDocument::parse(file));
-    if (xml == nullptr || !xml->hasTagName("SampleFinderLibraries"))
-        return;
-
-    const juce::ScopedLock guard(lock);
-    for (auto* child : xml->getChildIterator())
+    if (file.existsAsFile())
     {
-        if (!child->hasTagName("ROOT"))
-            continue;
-        const juce::File folder(child->getStringAttribute("path"));
-        const auto canonical = folder.getFullPathName();
-        if (folder.isDirectory() && !roots.contains(canonical))
-            roots.add(canonical);
+        std::unique_ptr<juce::XmlElement> xml(juce::XmlDocument::parse(file));
+        if (xml != nullptr && xml->hasTagName("SampleFinderLibraries"))
+        {
+            for (auto* child : xml->getChildIterator())
+            {
+                if (!child->hasTagName("ROOT"))
+                    continue;
+                const juce::File folder(child->getStringAttribute("path"));
+                const auto canonical = folder.getFullPathName();
+                if (folder.isDirectory() && !roots.contains(canonical))
+                    roots.add(canonical);
+            }
+        }
     }
+
+    // One-time recovery for users upgrading from builds that stored roots only in SQLite / host state.
+    if (roots.isEmpty() && databaseFile.existsAsFile())
+    {
+        sqlite3* db = nullptr;
+        if (sqlite3_open_v2(databaseFile.getFullPathName().toRawUTF8(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK)
+        {
+            sqlite3_stmt* statement = nullptr;
+            if (sqlite3_prepare_v2(db, "SELECT canonical_path FROM library_roots ORDER BY id;", -1, &statement, nullptr) == SQLITE_OK)
+            {
+                while (sqlite3_step(statement) == SQLITE_ROW)
+                {
+                    const auto* raw = reinterpret_cast<const char*>(sqlite3_column_text(statement, 0));
+                    if (raw == nullptr) continue;
+                    const juce::File folder(juce::String::fromUTF8(raw));
+                    const auto canonical = folder.getFullPathName();
+                    if (folder.isDirectory() && !roots.contains(canonical))
+                        roots.add(canonical);
+                }
+            }
+            if (statement != nullptr) sqlite3_finalize(statement);
+            sqlite3_close(db);
+        }
+        if (!roots.isEmpty())
+            saveRoots();
+    }
+
     if (!roots.isEmpty())
         statusText = "Library folders restored. Ready to scan.";
 }
