@@ -10,6 +10,7 @@ public:
     void resized() override;
     void timerCallback() override;
     void refreshLibraryStatus();
+    void loadNextTestSample();
 private:
     juce::Label title, status;
     juce::TextButton addLibraryButton { "ADD LIBRARY" };
@@ -19,5 +20,11 @@ private:
     juce::TextButton scanButton { "SCAN LIBRARY" };
     std::unique_ptr<juce::FileChooser> folderChooser;
     juce::TextButton searchButton { "SEARCH" };
+    juce::Label testHeading, sampleInfo, reviewStats;
+    juce::ComboBox testCategory, expectedCategory;
+    juce::TextButton nextSampleButton { "NEXT SAMPLE" };
+    juce::TextButton openSampleButton { "OPEN AUDIO" };
+    juce::TextButton saveReviewButton { "SAVE REVIEW" };
+    LibraryManager::TestSample currentTestSample;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleFinderAudioProcessorEditor)
 };
