@@ -45,6 +45,48 @@ LibraryManager::LibraryManager() : juce::Thread("SampleFinder library index")
     databaseFile = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
                        .getChildFile("oddform-dev").getChildFile("SampleFinder")
                        .getChildFile("library.sqlite");
+    loadSavedRoots();
+}
+
+juce::File LibraryManager::getRootsFile() const
+{
+    return databaseFile.getSiblingFile("library-roots.xml");
+}
+
+void LibraryManager::loadSavedRoots()
+{
+    const auto file = getRootsFile();
+    if (!file.existsAsFile())
+        return;
+
+    std::unique_ptr<juce::XmlElement> xml(juce::XmlDocument::parse(file));
+    if (xml == nullptr || !xml->hasTagName("SampleFinderLibraries"))
+        return;
+
+    const juce::ScopedLock guard(lock);
+    for (auto* child : xml->getChildIterator())
+    {
+        if (!child->hasTagName("ROOT"))
+            continue;
+        const juce::File folder(child->getStringAttribute("path"));
+        const auto canonical = folder.getFullPathName();
+        if (folder.isDirectory() && !roots.contains(canonical))
+            roots.add(canonical);
+    }
+    if (!roots.isEmpty())
+        statusText = "Library folders restored. Ready to scan.";
+}
+
+void LibraryManager::saveRoots() const
+{
+    auto xml = std::make_unique<juce::XmlElement>("SampleFinderLibraries");
+    const auto currentRoots = getRoots();
+    for (const auto& path : currentRoots)
+        xml->createNewChildElement("ROOT")->setAttribute("path", path);
+
+    const auto file = getRootsFile();
+    file.getParentDirectory().createDirectory();
+    file.replaceWithText(xml->toString());
 }
 
 LibraryManager::~LibraryManager()
@@ -71,21 +113,30 @@ bool LibraryManager::addRoot(const juce::File& folder)
         roots.add(canonical);
         statusText = "Library folder added. Ready to index.";
     }
+    saveRoots();
     startScan();
     return true;
 }
 
 void LibraryManager::setRoots(const juce::StringArray& newRoots)
 {
-    const juce::ScopedLock guard(lock);
-    roots.clear();
-    for (const auto& path : newRoots)
     {
-        const juce::File folder(path);
-        if (folder.isDirectory() && !roots.contains(folder.getFullPathName()))
-            roots.add(folder.getFullPathName());
+        const juce::ScopedLock guard(lock);
+        // Some hosts briefly restore an empty/default plugin state while opening a project.
+        // Do not let that erase the independently persisted library locations.
+        if (!newRoots.isEmpty())
+        {
+            roots.clear();
+            for (const auto& path : newRoots)
+            {
+                const juce::File folder(path);
+                if (folder.isDirectory() && !roots.contains(folder.getFullPathName()))
+                    roots.add(folder.getFullPathName());
+            }
+        }
+        statusText = roots.isEmpty() ? "No library folders added" : "Library folders restored. Ready to scan.";
     }
-    statusText = roots.isEmpty() ? "No library folders added" : "Library folders restored. Ready to index.";
+    saveRoots();
 }
 
 juce::StringArray LibraryManager::getRoots() const
