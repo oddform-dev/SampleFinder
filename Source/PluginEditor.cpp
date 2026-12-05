@@ -3,7 +3,7 @@
 SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderAudioProcessor& p)
     : AudioProcessorEditor(&p)
 {
-    setSize(680, 540);
+    setSize(760, 700);
 
     title.setText("SAMPLE FINDER", juce::dontSendNotification);
     title.setFont(juce::Font(juce::FontOptions(25.0f, juce::Font::bold)));
@@ -59,6 +59,63 @@ SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderA
     loadReferenceButton.setTooltip("Reference loading is planned for the next milestone.");
     searchButton.setTooltip("Search is planned for the next milestone.");
 
+    testHeading.setText("CLASSIFIER TEST BENCH", juce::dontSendNotification);
+    testHeading.setFont(juce::Font(juce::FontOptions(16.0f, juce::Font::bold)));
+    testHeading.setColour(juce::Label::textColourId, juce::Colour(0xffffd23f));
+    addAndMakeVisible(testHeading);
+
+    sampleInfo.setFont(juce::Font(juce::FontOptions(12.0f)));
+    sampleInfo.setColour(juce::Label::textColourId, juce::Colour(0xffe0e0e0));
+    sampleInfo.setJustificationType(juce::Justification::topLeft);
+    sampleInfo.setMinimumHorizontalScale(0.8f);
+    addAndMakeVisible(sampleInfo);
+
+    reviewStats.setFont(juce::Font(juce::FontOptions(11.0f)));
+    reviewStats.setColour(juce::Label::textColourId, juce::Colour(0xffa0a0a0));
+    addAndMakeVisible(reviewStats);
+
+    const juce::StringArray categories { "Kick", "Snare", "Clap", "Hi-hat", "Percussion", "Bass", "Tonal / FX", "Unknown" };
+    testCategory.addItem("Filter: Kick", 1);
+    expectedCategory.addItem("Expected: Kick", 1);
+    for (int i = 1; i < categories.size(); ++i)
+    {
+        testCategory.addItem("Filter: " + categories[i], i + 1);
+        expectedCategory.addItem("Expected: " + categories[i], i + 1);
+    }
+    testCategory.setSelectedId(1);
+    expectedCategory.setSelectedId(1);
+    addAndMakeVisible(testCategory);
+    addAndMakeVisible(expectedCategory);
+    addAndMakeVisible(nextSampleButton);
+    addAndMakeVisible(openSampleButton);
+    addAndMakeVisible(saveReviewButton);
+
+    nextSampleButton.onClick = [this] { loadNextTestSample(); };
+    openSampleButton.onClick = [this]
+    {
+        if (currentTestSample.path.isNotEmpty())
+            juce::File(currentTestSample.path).startAsProcess();
+    };
+    saveReviewButton.onClick = [this]
+    {
+        if (currentTestSample.path.isEmpty())
+            return;
+        auto& library = static_cast<SampleFinderAudioProcessor&>(*getAudioProcessor()).getLibraryManager();
+        const auto expected = expectedCategory.getText().fromFirstOccurrenceOf(": ", false, false);
+        if (library.saveTestReview(currentTestSample.path, expected))
+        {
+            reviewStats.setText("Review saved. Load the next sample.", juce::dontSendNotification);
+            currentTestSample = {};
+            sampleInfo.setText("Sample reviewed. Click NEXT SAMPLE.", juce::dontSendNotification);
+            refreshLibraryStatus();
+        }
+        else
+        {
+            reviewStats.setText("Could not save review. Check the local database.", juce::dontSendNotification);
+        }
+    };
+
+    refreshLibraryStatus();
     refreshLibraryStatus();
     startTimerHz(3);
 }
@@ -88,6 +145,34 @@ void SampleFinderAudioProcessorEditor::refreshLibraryStatus()
     rootsLabel.setText(rootsText, juce::dontSendNotification);
     scanButton.setButtonText(snapshot.scanning ? "CANCEL SCAN" : "SCAN LIBRARY");
     scanButton.setEnabled(!snapshot.roots.isEmpty() || snapshot.scanning);
+    const auto stats = static_cast<SampleFinderAudioProcessor&>(*getAudioProcessor()).getLibraryManager().getReviewStats();
+    reviewStats.setText("Manually reviewed: " + juce::String(stats.reviewed)
+        + "   |   Matches: " + juce::String(stats.correct), juce::dontSendNotification);
+    const bool hasSample = currentTestSample.path.isNotEmpty();
+    openSampleButton.setEnabled(hasSample);
+    saveReviewButton.setEnabled(hasSample);
+}
+
+void SampleFinderAudioProcessorEditor::loadNextTestSample()
+{
+    auto& library = static_cast<SampleFinderAudioProcessor&>(*getAudioProcessor()).getLibraryManager();
+    const auto category = testCategory.getText().fromFirstOccurrenceOf(": ", false, false);
+    currentTestSample = library.getRandomTestSample(category);
+    if (currentTestSample.path.isEmpty())
+    {
+        sampleInfo.setText("No unreviewed samples left in this category. Try another category or rescan.", juce::dontSendNotification);
+        openSampleButton.setEnabled(false);
+        saveReviewButton.setEnabled(false);
+        return;
+    }
+
+    sampleInfo.setText("AUTO LABEL: " + currentTestSample.category
+        + "   |   SCORE: " + juce::String(currentTestSample.confidence * 100.0f, 1) + "%"
+        + "\\nFILE: " + currentTestSample.filename
+        + "\\nPATH: " + currentTestSample.path, juce::dontSendNotification);
+    expectedCategory.setSelectedId(testCategory.getSelectedId(), juce::dontSendNotification);
+    openSampleButton.setEnabled(true);
+    saveReviewButton.setEnabled(true);
 }
 
 void SampleFinderAudioProcessorEditor::paint(juce::Graphics& g)
@@ -116,5 +201,22 @@ void SampleFinderAudioProcessorEditor::resized()
     area.removeFromTop(12);
     searchMode.setBounds(area.removeFromTop(34).removeFromLeft(180));
     area.removeFromTop(18);
-    searchButton.setBounds(area.removeFromTop(42).removeFromLeft(180));
+    searchButton.setBounds(area.removeFromTop(36).removeFromLeft(180));
+
+    area.removeFromTop(18);
+    testHeading.setBounds(area.removeFromTop(26));
+    area.removeFromTop(6);
+    testCategory.setBounds(area.removeFromTop(32).removeFromLeft(210));
+    area.removeFromTop(6);
+    nextSampleButton.setBounds(area.removeFromTop(34).removeFromLeft(180));
+    area.removeFromTop(8);
+    sampleInfo.setBounds(area.removeFromTop(78));
+    area.removeFromTop(8);
+    openSampleButton.setBounds(area.removeFromTop(34).removeFromLeft(180));
+    area.removeFromTop(8);
+    expectedCategory.setBounds(area.removeFromTop(32).removeFromLeft(210));
+    area.removeFromTop(8);
+    saveReviewButton.setBounds(area.removeFromTop(34).removeFromLeft(180));
+    area.removeFromTop(8);
+    reviewStats.setBounds(area.removeFromTop(24));
 }
