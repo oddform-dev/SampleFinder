@@ -90,7 +90,6 @@ SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderA
     for (int i = 0; i < 10; ++i)
     {
         auto button = std::make_unique<juce::TextButton>("");
-        button->setJustificationType(juce::Justification::centredLeft);
         button->setEnabled(false);
         button->onClick = [this, i] { playResult(i); };
         addAndMakeVisible(*button);
