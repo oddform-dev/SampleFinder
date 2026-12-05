@@ -39,14 +39,14 @@ SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderA
             {
                 const auto folder = chooser.getResult();
                 if (folder.isDirectory())
-                    getProcessor().getLibraryManager().addRoot(folder);
+                    static_cast<SampleFinderAudioProcessor&>(getAudioProcessor()).getLibraryManager().addRoot(folder);
                 refreshLibraryStatus();
             });
     };
 
     scanButton.onClick = [this]
     {
-        auto& library = getProcessor().getLibraryManager();
+        auto& library = static_cast<SampleFinderAudioProcessor&>(getAudioProcessor()).getLibraryManager();
         if (library.getSnapshot().scanning)
             library.cancelScan();
         else
@@ -70,7 +70,7 @@ void SampleFinderAudioProcessorEditor::timerCallback()
 
 void SampleFinderAudioProcessorEditor::refreshLibraryStatus()
 {
-    const auto snapshot = getProcessor().getLibraryManager().getSnapshot();
+    const auto snapshot = static_cast<SampleFinderAudioProcessor&>(getAudioProcessor()).getLibraryManager().getSnapshot();
     status.setText(snapshot.status, juce::dontSendNotification);
 
     juce::String rootsText;
