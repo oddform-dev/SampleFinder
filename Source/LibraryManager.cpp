@@ -143,6 +143,17 @@ void LibraryManager::run()
         rootCopy = roots;
     }
 
+    // SQLite can create the database file, but it cannot create missing parent directories.
+    // Ensure the per-user application data directory exists before opening the index.
+    const auto directoryResult = databaseFile.getParentDirectory().createDirectory();
+    if (directoryResult.failed())
+    {
+        setStatus("Cannot create local index directory: " + directoryResult.getErrorMessage(), 0, 0, 0);
+        const juce::ScopedLock guard(lock);
+        scanning = false;
+        return;
+    }
+
     sqlite3* db = nullptr;
     const auto openResult = sqlite3_open_v2(databaseFile.getFullPathName().toRawUTF8(), &db,
                                             SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
