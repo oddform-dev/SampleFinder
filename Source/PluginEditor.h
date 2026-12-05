@@ -43,6 +43,8 @@ private:
     juce::File searchReference;
     bool searchSimilarVibe = false;
     juce::Array<LibraryManager::SearchResult> searchResults;
+    juce::Viewport resultsViewport;
+    juce::Component resultsContent;
     std::vector<std::unique_ptr<juce::TextButton>> resultButtons;
     juce::File referenceFile;
     std::unique_ptr<juce::FileChooser> folderChooser, referenceChooser;
