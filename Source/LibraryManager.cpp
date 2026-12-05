@@ -1,5 +1,8 @@
 #include "LibraryManager.h"
 #include "AudioClassifier.h"
+#include <algorithm>
+#include <cmath>
+#include <vector>
 
 namespace
 {
