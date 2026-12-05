@@ -3,9 +3,9 @@
 SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderAudioProcessor& p)
     : AudioProcessorEditor(&p), juce::Thread("SampleFinder search")
 {
-    setSize(760, 960);
+    setSize(700, 780);
     setResizable(true, true);
-    setResizeLimits(560, 680, 1400, 1600);
+    setResizeLimits(520, 560, 1400, 1200);
 
     title.setText("SAMPLE FINDER", juce::dontSendNotification);
     title.setFont(juce::Font(juce::FontOptions(25.0f, juce::Font::bold)));
@@ -30,6 +30,10 @@ SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderA
     resultsHeading.setFont(juce::Font(juce::FontOptions(15.0f, juce::Font::bold)));
     resultsHeading.setColour(juce::Label::textColourId, juce::Colour(0xffffd23f));
     addAndMakeVisible(resultsHeading);
+    addAndMakeVisible(resultsViewport);
+    resultsViewport.setViewedComponent(&resultsContent, false);
+    resultsViewport.setScrollBarsShown(true, false);
+    resultsViewport.setScrollOnDragEnabled(true);
 
     addAndMakeVisible(addLibraryButton);
     addAndMakeVisible(scanButton);
@@ -88,7 +92,7 @@ SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderA
         auto button = std::make_unique<juce::TextButton>("");
         button->setEnabled(false);
         button->onClick = [this, i] { playResult(i); };
-        addAndMakeVisible(*button);
+        resultsContent.addAndMakeVisible(*button);
         resultButtons.push_back(std::move(button));
     }
 
@@ -234,7 +238,7 @@ void SampleFinderAudioProcessorEditor::refreshResults()
         if (i < searchResults.size())
         {
             const auto& result = searchResults.getReference(i);
-            resultButtons[(size_t)i]->setButtonText("▶  " + result.filename + "     "
+            resultButtons[(size_t)i]->setButtonText("PLAY  |  " + result.filename + "     "
                 + juce::String(result.score, 1) + "%     " + result.category);
             resultButtons[(size_t)i]->setEnabled(true);
         }
@@ -263,10 +267,10 @@ void SampleFinderAudioProcessorEditor::resized()
     area.removeFromTop(6);
     addLibraryButton.setBounds(area.removeFromTop(34).removeFromLeft(180));
     area.removeFromTop(6);
-    rootsLabel.setBounds(area.removeFromTop(92));
+    rootsLabel.setBounds(area.removeFromTop(66));
     area.removeFromTop(8);
     scanButton.setBounds(area.removeFromTop(34).removeFromLeft(180));
-    area.removeFromTop(14);
+    area.removeFromTop(8);
     loadReferenceButton.setBounds(area.removeFromTop(34).removeFromLeft(180));
     area.removeFromTop(6);
     referenceLabel.setBounds(area.removeFromTop(26));
@@ -282,7 +286,7 @@ void SampleFinderAudioProcessorEditor::resized()
     area.removeFromTop(8);
     searchProgressBar.setBounds(area.removeFromTop(24));
     area.removeFromTop(12);
-    resultsHeading.setBounds(area.removeFromTop(26));
+    resultsHeading.setBounds(area.removeFromTop(24));
     area.removeFromTop(6);
     const int rowHeight = juce::jmax(28, juce::jmin(42, area.getHeight() / 12));
     for (auto& button : resultButtons)
