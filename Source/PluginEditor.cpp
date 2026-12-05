@@ -3,7 +3,7 @@
 SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderAudioProcessor& p)
     : AudioProcessorEditor(&p)
 {
-    setSize(760, 700);
+    setSize(760, 880);
 
     title.setText("SAMPLE FINDER", juce::dontSendNotification);
     title.setFont(juce::Font(juce::FontOptions(25.0f, juce::Font::bold)));
@@ -193,7 +193,7 @@ void SampleFinderAudioProcessorEditor::resized()
     area.removeFromTop(12);
     addLibraryButton.setBounds(area.removeFromTop(36).removeFromLeft(180));
     area.removeFromTop(8);
-    rootsLabel.setBounds(area.removeFromTop(150));
+    rootsLabel.setBounds(area.removeFromTop(90));
     area.removeFromTop(8);
     scanButton.setBounds(area.removeFromTop(36).removeFromLeft(180));
     area.removeFromTop(16);
