@@ -3,7 +3,7 @@
 SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderAudioProcessor& p)
     : AudioProcessorEditor(&p)
 {
-    setSize(760, 850);
+    setSize(760, 960);
 
     title.setText("SAMPLE FINDER", juce::dontSendNotification);
     title.setFont(juce::Font(juce::FontOptions(25.0f, juce::Font::bold)));
@@ -147,8 +147,6 @@ void SampleFinderAudioProcessorEditor::runSearch()
 
     searchButton.setEnabled(false);
     status.setText("Analysing reference and searching local index...", juce::dontSendNotification);
-    juce::MessageManager::getInstance()->runDispatchLoopUntil(1);
-
     searchResults = getProcessor().getLibraryManager().searchSimilar(referenceFile, searchMode.getSelectedId() == 2, 10);
     refreshResults();
     status.setText("Search complete. " + juce::String(searchResults.size()) + " results.", juce::dontSendNotification);
