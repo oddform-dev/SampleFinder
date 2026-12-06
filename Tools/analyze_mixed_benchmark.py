@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate a mixed-benchmark CSV using folder names as optional ground truth."""
+"""Evaluate category retrieval and within-category ranking from a mixed benchmark CSV."""
 from __future__ import annotations
 
 import argparse
@@ -12,6 +12,7 @@ from typing import Iterable
 
 REQUIRED_COLUMNS = {"reference", "rank", "candidate", "cosine_similarity"}
 DEFAULT_K = (1, 3, 5, 10)
+RANK_CUTOFF = 10
 
 
 def folder_label(path: str, depth: int = 1) -> str:
@@ -89,28 +90,78 @@ def analyze(rows: Iterable[dict[str, str]], label_depth: int = 1) -> dict:
     confusion = {label: Counter() for label in all_labels}
     metric_counts = {k: 0.0 for k in DEFAULT_K}
     hit_counts = {k: 0 for k in DEFAULT_K}
+    class_metric_sums = {
+        label: {
+            "precision": {k: 0.0 for k in DEFAULT_K},
+            "hits": {k: 0 for k in DEFAULT_K},
+            "mrr_at_10": 0.0,
+            "first_match_rank_sum": 0.0,
+            "first_match_count": 0,
+            "top1_similarity_sum": 0.0,
+        }
+        for label in all_labels
+    }
+    rank_histogram = {label: Counter() for label in all_labels}
 
     for reference, results in grouped.items():
         ref_label = labels[reference]
         per_class[ref_label] += 1
-        if results[0]["candidate_label"] == ref_label:
+        class_metrics = class_metric_sums[ref_label]
+
+        top1 = results[0]
+        if top1["candidate_label"] == ref_label:
             top1_correct += 1
             per_class_correct[ref_label] += 1
-        confusion[ref_label][results[0]["candidate_label"]] += 1
+        confusion[ref_label][top1["candidate_label"]] += 1
+        class_metrics["top1_similarity_sum"] += top1["score"]
+
+        first_match = next(
+            (item for item in results[:RANK_CUTOFF] if item["candidate_label"] == ref_label),
+            None,
+        )
+        if first_match is not None:
+            first_rank = first_match["rank"]
+            class_metrics["mrr_at_10"] += 1.0 / first_rank
+            class_metrics["first_match_rank_sum"] += first_rank
+            class_metrics["first_match_count"] += 1
+            rank_histogram[ref_label][str(first_rank)] += 1
 
         for k in DEFAULT_K:
             top = results[:k]
             correct = sum(item["candidate_label"] == ref_label for item in top)
-            metric_counts[k] += correct / len(top)
+            precision = correct / len(top)
+            metric_counts[k] += precision
             hit_counts[k] += int(correct > 0)
+            class_metrics["precision"][k] += precision
+            class_metrics["hits"][k] += int(correct > 0)
 
-    per_class_accuracy = {
-        label: {
-            "references": per_class[label],
-            "top1_accuracy": per_class_correct[label] / per_class[label],
+    per_class_metrics = {}
+    for label in sorted(per_class):
+        count = per_class[label]
+        metrics = class_metric_sums[label]
+        per_class_metrics[label] = {
+            "references": count,
+            "top1_accuracy": per_class_correct[label] / count,
+            "precision_at_k": {
+                str(k): metrics["precision"][k] / count for k in DEFAULT_K
+            },
+            "hit_rate_at_k": {
+                str(k): metrics["hits"][k] / count for k in DEFAULT_K
+            },
+            "mrr_at_10": metrics["mrr_at_10"] / count,
+            "mean_first_match_rank_at_10": (
+                metrics["first_match_rank_sum"] / metrics["first_match_count"]
+                if metrics["first_match_count"] else None
+            ),
+            "first_match_found_at_10": metrics["first_match_count"],
+            "mean_top1_similarity": metrics["top1_similarity_sum"] / count,
+            "first_match_rank_distribution": {
+                str(rank): rank_histogram[label][str(rank)]
+                for rank in range(1, RANK_CUTOFF + 1)
+                if rank_histogram[label][str(rank)]
+            },
         }
-        for label in sorted(per_class)
-    }
+
     return {
         "references": total,
         "labels": all_labels,
@@ -118,14 +169,18 @@ def analyze(rows: Iterable[dict[str, str]], label_depth: int = 1) -> dict:
         "precision_at_k": {str(k): metric_counts[k] / total for k in DEFAULT_K},
         "hit_rate_at_k": {str(k): hit_counts[k] / total for k in DEFAULT_K},
         "macro_top1_accuracy": (
-            sum(item["top1_accuracy"] for item in per_class_accuracy.values())
-            / len(per_class_accuracy)
+            sum(item["top1_accuracy"] for item in per_class_metrics.values())
+            / len(per_class_metrics)
         ),
-        "per_class": per_class_accuracy,
+        "per_class": per_class_metrics,
         "top1_confusion": {
             label: {candidate: confusion[label][candidate] for candidate in all_labels}
             for label in all_labels
         },
+        "ranking_scope": (
+            "Metrics use only candidates present in the input CSV. "
+            "MRR@10 and first-match rank are limited to the top 10 retrieved candidates."
+        ),
     }
 
 
@@ -140,11 +195,15 @@ def print_report(report: dict) -> None:
             f"Precision@{k}: {report['precision_at_k'][str(k)]:.2%} | "
             f"Hit Rate@{k}: {report['hit_rate_at_k'][str(k)]:.2%}"
         )
-    print("\nTop-1 accuracy by class:")
+    print("\nWithin-category retrieval by class:")
     for label, metrics in report["per_class"].items():
+        mean_rank = metrics["mean_first_match_rank_at_10"]
+        mean_rank_text = f"{mean_rank:.2f}" if mean_rank is not None else "not found"
         print(
-            f"  {label}: {metrics['top1_accuracy']:.2%} "
-            f"({metrics['references']} references)"
+            f"  {label}: Top-1 {metrics['top1_accuracy']:.2%}, "
+            f"Hit@5 {metrics['hit_rate_at_k']['5']:.2%}, "
+            f"MRR@10 {metrics['mrr_at_10']:.3f}, "
+            f"first-match rank {mean_rank_text}"
         )
     print("\nTop-1 confusion matrix (rows=true, columns=predicted):")
     labels = report["labels"]
@@ -152,11 +211,13 @@ def print_report(report: dict) -> None:
     for label in labels:
         values = [str(report["top1_confusion"][label][candidate]) for candidate in labels]
         print(f"  {label}: " + " | ".join(values))
+    print("\nNOTE: ranking metrics describe category agreement, not subjective sound similarity.")
+    print(report["ranking_scope"])
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Evaluate a mixed benchmark CSV using category folder names as labels."
+        description="Evaluate mixed benchmark category retrieval and within-category ranking."
     )
     parser.add_argument("csv", help="CSV created by --clap-mixed-benchmark")
     parser.add_argument(
