@@ -79,5 +79,5 @@ if(SAMPLEFINDER_BUILD_ENGINE_POC)
     add_custom_command(TARGET samplefinder_engine_poc POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:samplefinder_engine_poc>")
-    add_test(NAME audio_engine_runtime_smoke COMMAND samplefinder_engine_poc --self-test)
+    add_test(NAME audio_engine_inference COMMAND samplefinder_engine_poc --self-test "${CMAKE_BINARY_DIR}/sigmoid.onnx")
 endif()
