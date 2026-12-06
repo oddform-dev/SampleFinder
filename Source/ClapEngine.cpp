@@ -45,7 +45,7 @@ juce::File ClapEngine::getBundledModelFile()
         .getChildFile("Resources").getChildFile("clap").getChildFile("audio_model.onnx");
 }
 
-ClapEngine::ClapEngine(const juce::File& modelFile)
+ClapEngine::ClapEngine(const juce::File& modelFile, bool initializeSession)
 {
     try
     {
@@ -60,10 +60,18 @@ ClapEngine::ClapEngine(const juce::File& modelFile)
                 throw std::runtime_error("Cannot load ONNX Runtime DLL. Windows error: " + std::to_string(GetLastError()));
         }
 #endif
+        environment = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "SampleFinder");
+
+        // Stage 1 deliberately stops after loading ONNX Runtime and creating Ort::Env.
+        // Session/model initialization is kept disabled until the host-load test passes.
+        if (!initializeSession)
+        {
+            lastError = "ONNX Runtime loaded; CLAP session initialization is disabled for staged validation.";
+            return;
+        }
+
         if (!modelFile.existsAsFile())
             throw std::runtime_error("CLAP model not found: " + modelFile.getFullPathName().toStdString());
-
-        environment = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "SampleFinder");
         Ort::SessionOptions options;
         options.SetIntraOpNumThreads(2);
         options.SetInterOpNumThreads(1);
