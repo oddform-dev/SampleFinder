@@ -52,7 +52,7 @@ jobs:
           Copy-Item build-engine/samplefinder_engine_poc.exe package/
           Copy-Item build-engine/onnxruntime.dll package/
           Copy-Item build-engine/sigmoid.onnx package/
-          Copy-Item build-engine/audio_model.onnx package/
+          Copy-Item build-engine/audio_model.onnx package/\n          Copy-Item build-engine/test-tone.wav package/
           Compress-Archive -Path package/* -DestinationPath SampleFinder-AudioEngine-POC-Windows-x64.zip -Force
       - name: Upload POC artifact
         uses: actions/upload-artifact@v4
