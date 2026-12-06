@@ -74,6 +74,10 @@ jobs:
           ctest --test-dir build-engine --build-config Release --output-on-failure
           .\build-engine\samplefinder_engine_poc.exe --clap-self-test .\build-engine\audio_model.onnx
           .\build-engine\samplefinder_engine_poc.exe --clap-wav-self-test .\build-engine\audio_model.onnx .\build-engine\test-tone.wav
+          New-Item -ItemType Directory -Force -Path build-engine/candidates | Out-Null
+          Copy-Item build-engine/test-tone.wav build-engine/candidates/candidate-copy.wav
+          .\build-engine\samplefinder_engine_poc.exe --clap-search .\build-engine\audio_model.onnx .\build-engine\test-tone.wav .\build-engine\candidates 5 clap_similarity.csv
+          if ((Get-Content clap_similarity.csv).Count -lt 2) { throw "CLAP similarity CSV is empty." }
       - name: Package POC
         shell: pwsh
         run: |
