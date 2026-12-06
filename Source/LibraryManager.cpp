@@ -47,8 +47,9 @@ namespace
 
 LibraryManager::LibraryManager() : juce::Thread("SampleFinder library index")
 {
-    // CLAP runtime is temporarily disabled while isolating a host-load crash.
-    // The DSP index/search path remains fully available.
+    // Stage 1: load the ONNX Runtime DLL and create Ort::Env only.
+    // CLAP model/session creation remains disabled until this host-load test passes.
+    clapEngine = std::make_unique<ClapEngine>(ClapEngine::getBundledModelFile(), false);
     databaseFile = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
                        .getChildFile("oddform-dev").getChildFile("SampleFinder")
                        .getChildFile("library.sqlite");
@@ -109,8 +110,10 @@ void LibraryManager::loadSavedRoots()
     if (!roots.isEmpty())
         statusText = "Library folders restored. Ready to scan.";
 
-    if (clapEngine == nullptr || !clapEngine->isReady())
-        statusText = "CLAP model unavailable. DSP search remains available.";
+    if (clapEngine == nullptr || !clapEngine->isRuntimeReady())
+        statusText = "ONNX Runtime unavailable. DSP search remains available.";
+    else
+        statusText = "ONNX Runtime loaded. CLAP session disabled for staged validation; DSP search available.";
 
     // Restore the persisted index summary immediately when the plugin is opened.
     // A new plugin build must not look like an empty library just because no scan ran yet.
