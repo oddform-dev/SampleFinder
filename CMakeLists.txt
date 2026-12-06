@@ -71,6 +71,8 @@ if(SAMPLEFINDER_BUILD_PLUGIN)
         # guarantee that a plugin bundle directory is in the process DLL search path.
         target_link_options(SampleFinder PRIVATE "/DELAYLOAD:onnxruntime.dll")
         target_link_libraries(SampleFinder PRIVATE delayimp)
+        target_link_options(SampleFinder_VST3 PRIVATE "/DELAYLOAD:onnxruntime.dll")
+        target_link_libraries(SampleFinder_VST3 PRIVATE delayimp)
     endif()
     target_link_libraries(SampleFinder PRIVATE samplefinder_sqlite onnxruntime_imported juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
     add_custom_command(TARGET SampleFinder_VST3 POST_BUILD
