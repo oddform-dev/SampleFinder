@@ -137,22 +137,6 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
     error.clear();
     if (!referenceFile.existsAsFile()) { error = "Reference file does not exist."; return results; }
 
-    if (currentSchemaVersion < 5)
-    {
-        const bool envelopeMigrationOk =
-            execute(db, "ALTER TABLE samples ADD COLUMN feature_attack REAL NOT NULL DEFAULT 0;", error)
-            && execute(db, "ALTER TABLE samples ADD COLUMN feature_tail REAL NOT NULL DEFAULT 0;", error)
-            && execute(db, "PRAGMA user_version=5;", error);
-        if (!envelopeMigrationOk)
-        {
-            setStatus("SQLite envelope migration error: " + error, 0, 0, 0);
-            sqlite3_close(db);
-            const juce::ScopedLock guard(lock);
-            scanning = false;
-            return;
-        }
-    }
-
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(referenceFile));
@@ -486,6 +470,22 @@ void LibraryManager::run()
         if (!featureMigrationOk)
         {
             setStatus("SQLite feature migration error: " + error, 0, 0, 0);
+            sqlite3_close(db);
+            const juce::ScopedLock guard(lock);
+            scanning = false;
+            return;
+        }
+    }
+
+    if (currentSchemaVersion < 5)
+    {
+        const bool envelopeMigrationOk =
+            execute(db, "ALTER TABLE samples ADD COLUMN feature_attack REAL NOT NULL DEFAULT 0;", error)
+            && execute(db, "ALTER TABLE samples ADD COLUMN feature_tail REAL NOT NULL DEFAULT 0;", error)
+            && execute(db, "PRAGMA user_version=5;", error);
+        if (!envelopeMigrationOk)
+        {
+            setStatus("SQLite envelope migration error: " + error, 0, 0, 0);
             sqlite3_close(db);
             const juce::ScopedLock guard(lock);
             scanning = false;
