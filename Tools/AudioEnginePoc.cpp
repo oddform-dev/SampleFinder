@@ -1,4 +1,5 @@
 #include <onnxruntime_cxx_api.h>
+#include "ClapAudioFrontend.h"
 
 #include <array>
 #include <cmath>
@@ -61,6 +62,59 @@ namespace
         require(std::fabs(values[0] - 0.5f) < 1.0e-5f, "Unexpected sigmoid(0) result.");
         require(std::fabs(values[1] - 0.7310586f) < 1.0e-5f, "Unexpected sigmoid(1) result.");
         std::cout << "Sigmoid inference: PASS (" << values[0] << ", " << values[1] << ")\\n";
+    }
+
+    void runClapWavSelfTest(const char* modelPathUtf8, const char* wavPathUtf8)
+    {
+        const auto wavPath = std::string(wavPathUtf8);
+        const auto wav = clap_frontend::readWav(wavPath);
+        const auto waveform = clap_frontend::resampleAndPad(wav);
+        const auto features = clap_frontend::makeLogMel(waveform);
+
+        auto environment = makeEnvironment();
+        Ort::SessionOptions options;
+        options.SetIntraOpNumThreads(2);
+        options.SetInterOpNumThreads(1);
+        options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+        const auto modelPath = toWidePath(modelPathUtf8);
+        std::cout << "Loading CLAP encoder...\\n";
+        Ort::Session session(environment, modelPath.c_str(), options);
+        require(session.GetInputCount() == 1 && session.GetOutputCount() >= 1,
+                "Unexpected CLAP model input/output count.");
+
+        Ort::AllocatorWithDefaultOptions allocator;
+        auto inputName = session.GetInputNameAllocated(0, allocator);
+        auto outputName = session.GetOutputNameAllocated(0, allocator);
+        require(inputName && outputName, "Could not read CLAP input/output names.");
+
+        constexpr std::array<int64_t, 4> shape{1, 1, 1001, 64};
+        auto memoryInfo = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        auto inputTensor = Ort::Value::CreateTensor<float>(
+            memoryInfo, const_cast<float*>(features.data()), features.size(), shape.data(), shape.size());
+        const char* inputNames[] = { inputName.get() };
+        const char* outputNames[] = { outputName.get() };
+        std::cout << "Running inference on real WAV audio...\\n";
+        auto outputs = session.Run(Ort::RunOptions{nullptr}, inputNames, &inputTensor, 1, outputNames, 1);
+        require(!outputs.empty() && outputs[0].IsTensor(), "CLAP returned no tensor.");
+        const auto count = outputs[0].GetTensorTypeAndShapeInfo().GetElementCount();
+        require(count == 512, "Expected 512 embedding values, got " + std::to_string(count));
+        const float* embedding = outputs[0].GetTensorData<float>();
+        double normSquared = 0.0;
+        for (size_t i = 0; i < count; ++i)
+        {
+            require(std::isfinite(embedding[i]), "Embedding contains NaN or infinity.");
+            normSquared += static_cast<double>(embedding[i]) * embedding[i];
+        }
+        const double norm = std::sqrt(normSquared);
+        require(norm > 1.0e-8, "Embedding is all zero.");
+
+        std::cout << "WAV: " << wavPath << "\\n";
+        std::cout << "Source: " << wav.rate << " Hz, " << wav.channels << " channel(s), "
+                  << wav.mono.size() << " samples\\n";
+        std::cout << "Prepared waveform: 48000 Hz mono, 480000 samples\\n";
+        std::cout << "Features: log-mel [1, 1, 1001, 64]\\n";
+        std::cout << "Embedding: 512 values, L2 norm " << norm << "\\n";
+        std::cout << "CLAP WAV INFERENCE: PASS\\n";
     }
 
     void runClapEncoderSelfTest(const char* modelPathUtf8)
@@ -144,7 +198,7 @@ int main(int argc, char** argv)
         else if (argc > 2 && std::string(argv[1]) == "--self-test")
             runSigmoidSelfTest(argv[2]);
         else
-            std::cout << "Usage: samplefinder_engine_poc.exe --clap-self-test <audio_encoder.onnx>\\n";
+            std::cout << "Usage: samplefinder_engine_poc.exe --clap-wav-self-test <audio_encoder.onnx> <input.wav>\\n";
         return 0;
     }
     catch (const std::exception& exception)
