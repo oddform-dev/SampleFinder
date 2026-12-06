@@ -26,6 +26,13 @@ jobs:
           arch: x64
       - name: Set up CMake and Ninja
         uses: lukka/get-cmake@latest
+      - name: Download CLAP HTSAT model
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build/clap | Out-Null
+          $modelUrl = "https://huggingface.co/icybawss/clap-htsat-unfused-audio-encoder-onnx/resolve/main/audio_model.onnx"
+          Invoke-WebRequest -Uri $modelUrl -OutFile build/clap/audio_model.onnx
+          if ((Get-Item build/clap/audio_model.onnx).Length -lt 1000000) { throw "Downloaded CLAP model is unexpectedly small." }
       - name: Configure
         shell: pwsh
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSAMPLEFINDER_BUILD_PLUGIN=ON
