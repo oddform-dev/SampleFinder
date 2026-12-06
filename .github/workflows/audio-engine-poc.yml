@@ -25,6 +25,7 @@ jobs:
         shell: pwsh
         run: |
           if (!(Test-Path "samples_test_subset.zip")) { throw "samples_test_subset.zip is missing from this branch." }
+          New-Item -ItemType Directory -Force -Path "build-engine/oneshot-dataset" | Out-Null
           Expand-Archive -LiteralPath "samples_test_subset.zip" -DestinationPath "build-engine/oneshot-dataset" -Force
           $wavCount = (Get-ChildItem "build-engine/oneshot-dataset" -Recurse -File -Filter *.wav).Count
           if ($wavCount -lt 2) { throw "Expected WAV files in dataset archive, found $wavCount." }
