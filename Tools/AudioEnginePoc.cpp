@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iomanip>
 #include <map>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -437,6 +438,127 @@ namespace
         std::cout << "CLAP BENCHMARK: PASS\n";
     }
 
+
+    void runClapMixedBenchmark(const char* modelPathUtf8, const char* folderPathUtf8,
+                               const char* csvPathUtf8)
+    {
+        const auto root = std::filesystem::u8path(folderPathUtf8);
+        require(std::filesystem::exists(root) && std::filesystem::is_directory(root),
+                "Mixed benchmark root does not exist or is not a directory.");
+
+        std::vector<std::filesystem::path> files;
+        std::error_code ec;
+        for (std::filesystem::recursive_directory_iterator it(root,
+                 std::filesystem::directory_options::skip_permission_denied, ec), end;
+             it != end; it.increment(ec))
+        {
+            if (ec) { ec.clear(); continue; }
+            if (!it->is_regular_file(ec)) continue;
+            auto extension = it->path().extension().u8string();
+            std::transform(extension.begin(), extension.end(), extension.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            if (extension == ".wav") files.push_back(it->path());
+        }
+        std::sort(files.begin(), files.end());
+        require(files.size() >= 2, "Mixed benchmark needs at least two WAV files.");
+
+        auto environment = makeEnvironment();
+        Ort::SessionOptions options;
+        options.SetIntraOpNumThreads(2);
+        options.SetInterOpNumThreads(1);
+        options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+        const auto modelPath = toWidePath(modelPathUtf8);
+        std::cout << "Loading CLAP encoder once for unlabeled mixed-library benchmark...\n";
+        Ort::Session session(environment, modelPath.c_str(), options);
+
+        struct Item { std::string path; std::vector<float> embedding; };
+        std::vector<Item> items;
+        items.reserve(files.size());
+        int failed = 0;
+        for (size_t i = 0; i < files.size(); ++i)
+        {
+            const auto path = files[i].u8string();
+            try
+            {
+                items.push_back({path, encodeWav(session, path)});
+            }
+            catch (const std::exception& e)
+            {
+                ++failed;
+                std::cerr << "SKIP: " << path << " (" << e.what() << ")\n";
+            }
+            if ((i + 1) % 10 == 0 || i + 1 == files.size())
+                std::cout << "Encoded " << (i + 1) << " / " << files.size() << "\n";
+        }
+        require(items.size() >= 2, "Fewer than two WAV files could be encoded.");
+
+        std::ofstream csv(std::filesystem::u8path(csvPathUtf8), std::ios::binary);
+        require(csv.good(), "Cannot create mixed benchmark CSV report.");
+        csv << "reference,rank,candidate,cosine_similarity\n";
+
+        std::vector<double> top1Scores;
+        double top5MeanSum = 0.0, top10MeanSum = 0.0;
+        int evaluated = 0, top1Above90 = 0, top1Above95 = 0;
+        for (size_t q = 0; q < items.size(); ++q)
+        {
+            std::vector<std::pair<double, size_t>> ranked;
+            ranked.reserve(items.size() - 1);
+            for (size_t candidate = 0; candidate < items.size(); ++candidate)
+            {
+                if (candidate == q) continue;
+                ranked.emplace_back(cosineSimilarity(items[q].embedding, items[candidate].embedding), candidate);
+            }
+            std::sort(ranked.begin(), ranked.end(),
+                      [](const auto& a, const auto& b) { return a.first > b.first; });
+
+            const int k5 = std::min<int>(5, static_cast<int>(ranked.size()));
+            const int k10 = std::min<int>(10, static_cast<int>(ranked.size()));
+            double mean5 = 0.0, mean10 = 0.0;
+            for (int rank = 0; rank < static_cast<int>(ranked.size()); ++rank)
+            {
+                const double score = ranked[rank].first;
+                if (rank < k5) mean5 += score;
+                if (rank < k10) mean10 += score;
+                if (rank < 10)
+                    csv << csvEscape(items[q].path) << ',' << (rank + 1) << ','
+                        << csvEscape(items[ranked[rank].second].path) << ','
+                        << std::fixed << std::setprecision(7) << score << "\n";
+            }
+            mean5 /= k5;
+            mean10 /= k10;
+            const double top1 = ranked.front().first;
+            top1Scores.push_back(top1);
+            top5MeanSum += mean5;
+            top10MeanSum += mean10;
+            if (top1 >= 0.90) ++top1Above90;
+            if (top1 >= 0.95) ++top1Above95;
+            ++evaluated;
+        }
+        csv.close();
+
+        std::sort(top1Scores.begin(), top1Scores.end());
+        const double medianTop1 = top1Scores[top1Scores.size() / 2];
+        const double meanTop1 = std::accumulate(top1Scores.begin(), top1Scores.end(), 0.0) / top1Scores.size();
+
+        std::cout << "\nCLAP MIXED LIBRARY BENCHMARK (UNLABELED)\n";
+        std::cout << "WAV discovered: " << files.size() << ", encoded: " << items.size()
+                  << ", skipped: " << failed << "\n";
+        std::cout << "Evaluated references: " << evaluated << "\n";
+        std::cout << std::fixed << std::setprecision(4);
+        std::cout << "Mean Top-1 cosine similarity: " << meanTop1 << "\n";
+        std::cout << "Median Top-1 cosine similarity: " << medianTop1 << "\n";
+        std::cout << "Mean Top-5 cosine similarity: " << (top5MeanSum / evaluated) << "\n";
+        std::cout << "Mean Top-10 cosine similarity: " << (top10MeanSum / evaluated) << "\n";
+        std::cout << "References with Top-1 >= 0.90: " << top1Above90 << " / " << evaluated
+                  << " (" << (100.0 * top1Above90 / evaluated) << "%)\n";
+        std::cout << "References with Top-1 >= 0.95: " << top1Above95 << " / " << evaluated
+                  << " (" << (100.0 * top1Above95 / evaluated) << "%)\n";
+        std::cout << "Detailed nearest-neighbor CSV (Top-10 per reference): " << csvPathUtf8 << "\n";
+        std::cout << "NOTE: no folder labels are used. These are embedding-neighborhood diagnostics, "
+                     "not category accuracy or proof of perceptual quality.\n";
+        std::cout << "CLAP MIXED BENCHMARK: PASS\n";
+    }
+
     void runClapEncoderSelfTest(const char* modelPathUtf8)
     {
         auto environment = makeEnvironment();
@@ -517,6 +639,8 @@ int main(int argc, char** argv)
             runClapWavSelfTest(argv[2], argv[3]);
         else if (argc > 3 && std::string(argv[1]) == "--clap-benchmark")
             runClapBenchmark(argv[2], argv[3], argc > 4 ? argv[4] : "clap_benchmark.csv");
+        else if (argc > 3 && std::string(argv[1]) == "--clap-mixed-benchmark")
+            runClapMixedBenchmark(argv[2], argv[3], argc > 4 ? argv[4] : "clap_mixed_benchmark.csv");
         else if (argc > 4 && std::string(argv[1]) == "--clap-search")
         {
             const int limit = argc > 5 ? std::max(1, std::atoi(argv[5])) : 50;
@@ -528,7 +652,7 @@ int main(int argc, char** argv)
         else if (argc > 2 && std::string(argv[1]) == "--self-test")
             runSigmoidSelfTest(argv[2]);
         else
-            std::cout << "Usage: samplefinder_engine_poc.exe --clap-benchmark <audio_model.onnx> <dataset_root> [report.csv] | --clap-wav-self-test <audio_model.onnx> <input.wav> | --clap-search <audio_model.onnx> <reference.wav> <folder> [limit] [report.csv]\n";
+            std::cout << "Usage: samplefinder_engine_poc.exe --clap-benchmark <audio_model.onnx> <dataset_root> [report.csv] | --clap-mixed-benchmark <audio_model.onnx> <mixed_root> [report.csv] | --clap-wav-self-test <audio_model.onnx> <input.wav> | --clap-search <audio_model.onnx> <reference.wav> <folder> [limit] [report.csv]\n";
         return 0;
     }
     catch (const std::exception& exception)
