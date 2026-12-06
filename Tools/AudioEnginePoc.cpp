@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -330,7 +331,7 @@ namespace
 
         std::ofstream csv(std::filesystem::u8path(csvPathUtf8), std::ios::binary);
         require(csv.good(), "Cannot create benchmark CSV report.");
-        csv << "reference,reference_category,rank,candidate, candidate_category,cosine_similarity,same_category\n";
+        csv << "reference,reference_category,rank,candidate,candidate_category,cosine_similarity,same_category\n";
 
         double precision5Sum = 0.0, precision10Sum = 0.0;
         int top1Correct = 0, evaluated = 0;
