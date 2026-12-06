@@ -6,7 +6,7 @@
 
 namespace
 {
-    constexpr int databaseSchemaVersion = 4;
+    constexpr int databaseSchemaVersion = 5;
     constexpr int batchSize = 500;
 
     juce::String sqliteError(sqlite3* db, const juce::String& operation)
@@ -137,6 +137,22 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
     error.clear();
     if (!referenceFile.existsAsFile()) { error = "Reference file does not exist."; return results; }
 
+    if (currentSchemaVersion < 5)
+    {
+        const bool envelopeMigrationOk =
+            execute(db, "ALTER TABLE samples ADD COLUMN feature_attack REAL NOT NULL DEFAULT 0;", error)
+            && execute(db, "ALTER TABLE samples ADD COLUMN feature_tail REAL NOT NULL DEFAULT 0;", error)
+            && execute(db, "PRAGMA user_version=5;", error);
+        if (!envelopeMigrationOk)
+        {
+            setStatus("SQLite envelope migration error: " + error, 0, 0, 0);
+            sqlite3_close(db);
+            const juce::ScopedLock guard(lock);
+            scanning = false;
+            return;
+        }
+    }
+
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(referenceFile));
@@ -190,7 +206,7 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
     sqlite3_finalize(countStatement);
 
     sqlite3_stmt* statement = nullptr;
-    const char* sql = "SELECT file_path, filename, classification, feature_low, feature_mid, feature_high, feature_duration, feature_crest, feature_zcr FROM samples WHERE scan_state=1 AND feature_duration>0;";
+    const char* sql = "SELECT file_path, filename, classification, feature_low, feature_mid, feature_high, feature_duration, feature_crest, feature_zcr, feature_attack, feature_tail FROM samples WHERE scan_state=1 AND feature_duration>0;";
     if (sqlite3_prepare_v2(db, sql, -1, &statement, nullptr) != SQLITE_OK)
     {
         error = "Cannot prepare search query: " + sqliteError(db, "SQLite");
@@ -234,15 +250,21 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
         const float duration = (float) sqlite3_column_double(statement, 6);
         const float crest = (float) sqlite3_column_double(statement, 7);
         const float zcr = (float) sqlite3_column_double(statement, 8);
+        const float attack = (float) sqlite3_column_double(statement, 9);
+        const float tail = (float) sqlite3_column_double(statement, 10);
 
         const float bandDistance = std::abs(low - reference.lowRatio) + std::abs(mid - reference.midRatio)
                                  + std::abs(high - reference.highRatio);
         const float durationDistance = std::min(1.0f, std::abs(std::log1p(duration) - std::log1p(reference.durationSeconds)) / 2.0f);
         const float transientDistance = std::min(1.0f, std::abs(crest - reference.crestFactor) / 8.0f);
         const float noiseDistance = std::min(1.0f, std::abs(zcr - reference.zeroCrossingRate) * 4.0f);
+        const float attackDistance = std::min(1.0f, std::abs(attack - reference.attackTimeSeconds) / 0.08f);
+        const float tailDistance = std::min(1.0f, std::abs(tail - reference.tailEnergyRatio));
         const float distance = similarVibe
-            ? 0.42f * bandDistance + 0.22f * durationDistance + 0.22f * transientDistance + 0.14f * noiseDistance
-            : 0.58f * bandDistance + 0.18f * durationDistance + 0.16f * transientDistance + 0.08f * noiseDistance;
+            ? 0.34f * bandDistance + 0.16f * durationDistance + 0.16f * transientDistance
+                + 0.08f * noiseDistance + 0.16f * attackDistance + 0.10f * tailDistance
+            : 0.46f * bandDistance + 0.14f * durationDistance + 0.14f * transientDistance
+                + 0.06f * noiseDistance + 0.14f * attackDistance + 0.06f * tailDistance;
 
         Candidate candidate;
         candidate.result.path = path;
@@ -511,7 +533,7 @@ void LibraryManager::run()
         const auto rootId = sqlite3_column_int64(rootQuery.get(), 0);
 
         Statement lookup(db, "SELECT file_size, modified_time, analysis_version FROM samples WHERE file_path=?1;");
-        Statement upsert(db, "INSERT INTO samples(root_id,file_path,filename,extension,file_size,modified_time,duration_frames,sample_rate,channels,scan_state,last_seen_scan,classification,classification_confidence,analysis_version,feature_low,feature_mid,feature_high,feature_duration,feature_crest,feature_zcr) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20) ON CONFLICT(file_path) DO UPDATE SET root_id=excluded.root_id,filename=excluded.filename,extension=excluded.extension,file_size=excluded.file_size,modified_time=excluded.modified_time,duration_frames=excluded.duration_frames,sample_rate=excluded.sample_rate,channels=excluded.channels,scan_state=excluded.scan_state,last_seen_scan=excluded.last_seen_scan,classification=excluded.classification,classification_confidence=excluded.classification_confidence,analysis_version=excluded.analysis_version,feature_low=excluded.feature_low,feature_mid=excluded.feature_mid,feature_high=excluded.feature_high,feature_duration=excluded.feature_duration,feature_crest=excluded.feature_crest,feature_zcr=excluded.feature_zcr;");
+        Statement upsert(db, "INSERT INTO samples(root_id,file_path,filename,extension,file_size,modified_time,duration_frames,sample_rate,channels,scan_state,last_seen_scan,classification,classification_confidence,analysis_version,feature_low,feature_mid,feature_high,feature_duration,feature_crest,feature_zcr,feature_attack,feature_tail) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22) ON CONFLICT(file_path) DO UPDATE SET root_id=excluded.root_id,filename=excluded.filename,extension=excluded.extension,file_size=excluded.file_size,modified_time=excluded.modified_time,duration_frames=excluded.duration_frames,sample_rate=excluded.sample_rate,channels=excluded.channels,scan_state=excluded.scan_state,last_seen_scan=excluded.last_seen_scan,classification=excluded.classification,classification_confidence=excluded.classification_confidence,analysis_version=excluded.analysis_version,feature_low=excluded.feature_low,feature_mid=excluded.feature_mid,feature_high=excluded.feature_high,feature_duration=excluded.feature_duration,feature_crest=excluded.feature_crest,feature_zcr=excluded.feature_zcr,feature_attack=excluded.feature_attack,feature_tail=excluded.feature_tail;");
         Statement seen(db, "UPDATE samples SET last_seen_scan=?1 WHERE file_path=?2;");
         if (!lookup.valid() || !upsert.valid() || !seen.valid())
         {
@@ -612,6 +634,8 @@ void LibraryManager::run()
                     sqlite3_bind_double(upsert.get(), 18, classification.durationSeconds);
                     sqlite3_bind_double(upsert.get(), 19, classification.crestFactor);
                     sqlite3_bind_double(upsert.get(), 20, classification.zeroCrossingRate);
+                    sqlite3_bind_double(upsert.get(), 21, classification.attackTimeSeconds);
+                    sqlite3_bind_double(upsert.get(), 22, classification.tailEnergyRatio);
 
                     if (sqlite3_step(upsert.get()) != SQLITE_DONE)
                     {
