@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include <array>
 
 namespace
 {
-    constexpr int databaseSchemaVersion = 5;
+    constexpr int databaseSchemaVersion = 6;
+    constexpr int clapEmbeddingVersion = 1;
     constexpr int batchSize = 500;
 
     juce::String sqliteError(sqlite3* db, const juce::String& operation)
@@ -45,6 +47,7 @@ namespace
 
 LibraryManager::LibraryManager() : juce::Thread("SampleFinder library index")
 {
+    clapEngine = std::make_unique<ClapEngine>(ClapEngine::getBundledModelFile());
     databaseFile = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
                        .getChildFile("oddform-dev").getChildFile("SampleFinder")
                        .getChildFile("library.sqlite");
@@ -104,6 +107,9 @@ void LibraryManager::loadSavedRoots()
 
     if (!roots.isEmpty())
         statusText = "Library folders restored. Ready to scan.";
+
+    if (clapEngine == nullptr || !clapEngine->isReady())
+        statusText = "CLAP model unavailable. DSP search remains available.";
 
     // Restore the persisted index summary immediately when the plugin is opened.
     // A new plugin build must not look like an empty library just because no scan ran yet.
@@ -173,6 +179,18 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
     const auto reference = AudioClassifier::analyse(*reader);
     if (!reference.analysed) { error = "Reference analysis failed: file is silent or too short."; return results; }
 
+    std::array<float, ClapEngine::embeddingDimensions> referenceEmbedding {};
+    bool hasReferenceEmbedding = false;
+    if (clapEngine != nullptr && clapEngine->isReady())
+    {
+        const auto sampleCount = static_cast<int>(juce::jmin<int64>(reader->lengthInSamples,
+            static_cast<int64>(std::llround(reader->sampleRate * 10.0))));
+        const int channels = juce::jlimit(1, 2, static_cast<int>(reader->numChannels));
+        juce::AudioBuffer<float> audio(channels, sampleCount);
+        hasReferenceEmbedding = sampleCount > 0 && reader->read(&audio, 0, sampleCount, 0, true, channels > 1)
+            && clapEngine->encode(audio, reader->sampleRate, referenceEmbedding);
+    }
+
     auto inferCategory = [](const juce::String& path, const juce::String& stored)
     {
         const auto text = path.toLowerCase().replaceCharacter('-', ' ').replaceCharacter('_', ' ');
@@ -218,7 +236,7 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
     sqlite3_finalize(countStatement);
 
     sqlite3_stmt* statement = nullptr;
-    const char* sql = "SELECT file_path, filename, classification, feature_low, feature_mid, feature_high, feature_duration, feature_crest, feature_zcr, feature_attack, feature_tail FROM samples WHERE scan_state=1 AND feature_duration>0;";
+    const char* sql = "SELECT file_path, filename, classification, feature_low, feature_mid, feature_high, feature_duration, feature_crest, feature_zcr, feature_attack, feature_tail, clap_embedding FROM samples WHERE scan_state=1 AND feature_duration>0;";
     if (sqlite3_prepare_v2(db, sql, -1, &statement, nullptr) != SQLITE_OK)
     {
         error = "Cannot prepare search query: " + sqliteError(db, "SQLite");
@@ -272,11 +290,33 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
         const float noiseDistance = std::min(1.0f, std::abs(zcr - reference.zeroCrossingRate) * 4.0f);
         const float attackDistance = std::min(1.0f, std::abs(attack - reference.attackTimeSeconds) / 0.08f);
         const float tailDistance = std::min(1.0f, std::abs(tail - reference.tailEnergyRatio));
-        const float distance = similarVibe
+        float distance = similarVibe
             ? 0.34f * bandDistance + 0.16f * durationDistance + 0.16f * transientDistance
                 + 0.08f * noiseDistance + 0.16f * attackDistance + 0.10f * tailDistance
             : 0.46f * bandDistance + 0.14f * durationDistance + 0.14f * transientDistance
                 + 0.06f * noiseDistance + 0.14f * attackDistance + 0.06f * tailDistance;
+
+        if (hasReferenceEmbedding)
+        {
+            const auto* blob = static_cast<const float*>(sqlite3_column_blob(statement, 11));
+            const int bytes = sqlite3_column_bytes(statement, 11);
+            if (blob != nullptr && bytes == static_cast<int>(sizeof(float) * ClapEngine::embeddingDimensions))
+            {
+                double dot = 0.0, normA = 0.0, normB = 0.0;
+                for (size_t i = 0; i < ClapEngine::embeddingDimensions; ++i)
+                {
+                    dot += static_cast<double>(referenceEmbedding[i]) * blob[i];
+                    normA += static_cast<double>(referenceEmbedding[i]) * referenceEmbedding[i];
+                    normB += static_cast<double>(blob[i]) * blob[i];
+                }
+                if (normA > 1.0e-16 && normB > 1.0e-16)
+                {
+                    const double cosine = juce::jlimit(-1.0, 1.0, dot / std::sqrt(normA * normB));
+                    const float clapDistance = static_cast<float>((1.0 - cosine) * 0.5);
+                    distance = 0.65f * clapDistance + 0.35f * distance;
+                }
+            }
+        }
 
         Candidate candidate;
         candidate.result.path = path;
@@ -521,6 +561,22 @@ void LibraryManager::run()
         }
     }
 
+    if (currentSchemaVersion < 6)
+    {
+        const bool clapMigrationOk =
+            execute(db, "ALTER TABLE samples ADD COLUMN clap_embedding BLOB;", error)
+            && execute(db, "ALTER TABLE samples ADD COLUMN clap_version INTEGER NOT NULL DEFAULT 0;", error)
+            && execute(db, "PRAGMA user_version=6;", error);
+        if (!clapMigrationOk)
+        {
+            setStatus("SQLite CLAP migration error: " + error, 0, 0, 0);
+            sqlite3_close(db);
+            const juce::ScopedLock guard(lock);
+            scanning = false;
+            return;
+        }
+    }
+
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
 
@@ -560,8 +616,8 @@ void LibraryManager::run()
         }
         const auto rootId = sqlite3_column_int64(rootQuery.get(), 0);
 
-        Statement lookup(db, "SELECT file_size, modified_time, analysis_version FROM samples WHERE file_path=?1;");
-        Statement upsert(db, "INSERT INTO samples(root_id,file_path,filename,extension,file_size,modified_time,duration_frames,sample_rate,channels,scan_state,last_seen_scan,classification,classification_confidence,analysis_version,feature_low,feature_mid,feature_high,feature_duration,feature_crest,feature_zcr,feature_attack,feature_tail) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22) ON CONFLICT(file_path) DO UPDATE SET root_id=excluded.root_id,filename=excluded.filename,extension=excluded.extension,file_size=excluded.file_size,modified_time=excluded.modified_time,duration_frames=excluded.duration_frames,sample_rate=excluded.sample_rate,channels=excluded.channels,scan_state=excluded.scan_state,last_seen_scan=excluded.last_seen_scan,classification=excluded.classification,classification_confidence=excluded.classification_confidence,analysis_version=excluded.analysis_version,feature_low=excluded.feature_low,feature_mid=excluded.feature_mid,feature_high=excluded.feature_high,feature_duration=excluded.feature_duration,feature_crest=excluded.feature_crest,feature_zcr=excluded.feature_zcr,feature_attack=excluded.feature_attack,feature_tail=excluded.feature_tail;");
+        Statement lookup(db, "SELECT file_size, modified_time, analysis_version, clap_version FROM samples WHERE file_path=?1;");
+        Statement upsert(db, "INSERT INTO samples(root_id,file_path,filename,extension,file_size,modified_time,duration_frames,sample_rate,channels,scan_state,last_seen_scan,classification,classification_confidence,analysis_version,feature_low,feature_mid,feature_high,feature_duration,feature_crest,feature_zcr,feature_attack,feature_tail,clap_embedding,clap_version) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24) ON CONFLICT(file_path) DO UPDATE SET root_id=excluded.root_id,filename=excluded.filename,extension=excluded.extension,file_size=excluded.file_size,modified_time=excluded.modified_time,duration_frames=excluded.duration_frames,sample_rate=excluded.sample_rate,channels=excluded.channels,scan_state=excluded.scan_state,last_seen_scan=excluded.last_seen_scan,classification=excluded.classification,classification_confidence=excluded.classification_confidence,analysis_version=excluded.analysis_version,feature_low=excluded.feature_low,feature_mid=excluded.feature_mid,feature_high=excluded.feature_high,feature_duration=excluded.feature_duration,feature_crest=excluded.feature_crest,feature_zcr=excluded.feature_zcr,feature_attack=excluded.feature_attack,feature_tail=excluded.feature_tail,clap_embedding=excluded.clap_embedding,clap_version=excluded.clap_version;");
         Statement seen(db, "UPDATE samples SET last_seen_scan=?1 WHERE file_path=?2;");
         if (!lookup.valid() || !upsert.valid() || !seen.valid())
         {
@@ -615,7 +671,9 @@ void LibraryManager::run()
                 const bool unchanged = lookupResult == SQLITE_ROW
                     && sqlite3_column_int64(lookup.get(), 0) == size
                     && sqlite3_column_int64(lookup.get(), 1) == modified
-                    && sqlite3_column_int(lookup.get(), 2) == AudioClassifier::analysisVersion;
+                    && sqlite3_column_int(lookup.get(), 2) == AudioClassifier::analysisVersion
+                    && (clapEngine == nullptr || !clapEngine->isReady()
+                        || sqlite3_column_int(lookup.get(), 3) == clapEmbeddingVersion);
 
                 if (unchanged)
                 {
@@ -640,6 +698,18 @@ void LibraryManager::run()
                     const auto filename = child.getFileName();
                     const auto extension = child.getFileExtension().toLowerCase();
                     const auto state = reader != nullptr ? 1 : 2;
+                    std::array<float, ClapEngine::embeddingDimensions> embedding {};
+                    bool hasEmbedding = false;
+                    if (reader != nullptr && clapEngine != nullptr && clapEngine->isReady())
+                    {
+                        const int sampleCount = static_cast<int>(juce::jmin<int64>(reader->lengthInSamples,
+                            static_cast<int64>(std::llround(reader->sampleRate * 10.0))));
+                        const int channelCount = juce::jlimit(1, 2, static_cast<int>(reader->numChannels));
+                        juce::AudioBuffer<float> audio(channelCount, sampleCount);
+                        hasEmbedding = sampleCount > 0
+                            && reader->read(&audio, 0, sampleCount, 0, true, channelCount > 1)
+                            && clapEngine->encode(audio, reader->sampleRate, embedding);
+                    }
 
                     upsert.reset();
                     sqlite3_bind_int64(upsert.get(), 1, rootId);
@@ -664,6 +734,11 @@ void LibraryManager::run()
                     sqlite3_bind_double(upsert.get(), 20, classification.zeroCrossingRate);
                     sqlite3_bind_double(upsert.get(), 21, classification.attackTimeSeconds);
                     sqlite3_bind_double(upsert.get(), 22, classification.tailEnergyRatio);
+                    if (hasEmbedding)
+                        sqlite3_bind_blob(upsert.get(), 23, embedding.data(), static_cast<int>(sizeof(float) * embedding.size()), SQLITE_TRANSIENT);
+                    else
+                        sqlite3_bind_null(upsert.get(), 23);
+                    sqlite3_bind_int(upsert.get(), 24, hasEmbedding ? clapEmbeddingVersion : 0);
 
                     if (sqlite3_step(upsert.get()) != SQLITE_DONE)
                     {
