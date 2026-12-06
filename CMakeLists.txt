@@ -53,7 +53,7 @@ if(SAMPLEFINDER_BUILD_ENGINE_POC)
     include(FetchContent)
     set(ONNXRUNTIME_VERSION "1.22.0" CACHE STRING "ONNX Runtime version for the audio-engine POC")
     FetchContent_Declare(onnxruntime
-        URL https://github.com/microsoft/onnxruntime/releases/download/v${ONNXRUNTIME_VERSION}/onnxruntime-win-x64-${ONNXRUNTIME_VERSION}.zip
+        URL https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/${ONNXRUNTIME_VERSION}
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
     FetchContent_GetProperties(onnxruntime)
     if(NOT onnxruntime_POPULATED)
@@ -61,11 +61,11 @@ if(SAMPLEFINDER_BUILD_ENGINE_POC)
     endif()
 
     find_path(ONNXRUNTIME_INCLUDE_DIR onnxruntime_cxx_api.h
-        PATHS "${onnxruntime_SOURCE_DIR}/include" NO_DEFAULT_PATH REQUIRED)
+        PATHS "${onnxruntime_SOURCE_DIR}/build/native/include" NO_DEFAULT_PATH REQUIRED)
     find_library(ONNXRUNTIME_LIBRARY onnxruntime
-        PATHS "${onnxruntime_SOURCE_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+        PATHS "${onnxruntime_SOURCE_DIR}/runtimes/win-x64/native" NO_DEFAULT_PATH REQUIRED)
     find_file(ONNXRUNTIME_DLL onnxruntime.dll
-        PATHS "${onnxruntime_SOURCE_DIR}/lib" "${onnxruntime_SOURCE_DIR}/bin" NO_DEFAULT_PATH REQUIRED)
+        PATHS "${onnxruntime_SOURCE_DIR}/runtimes/win-x64/native" NO_DEFAULT_PATH REQUIRED)
 
     add_library(onnxruntime_imported SHARED IMPORTED GLOBAL)
     set_target_properties(onnxruntime_imported PROPERTIES
