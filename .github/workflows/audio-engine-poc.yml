@@ -2,7 +2,7 @@ name: Audio Engine POC
 
 on:
   push:
-    branches: [feature/audio-engine]
+    branches: [feature/audio-engine, data/oneshot-test-subset]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -21,6 +21,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Extract one-shot test dataset
+        shell: pwsh
+        run: |
+          if (!(Test-Path "samples_test_subset.zip")) { throw "samples_test_subset.zip is missing from this branch." }
+          Expand-Archive -LiteralPath "samples_test_subset.zip" -DestinationPath "build-engine/oneshot-dataset" -Force
+          $wavCount = (Get-ChildItem "build-engine/oneshot-dataset" -Recurse -File -Filter *.wav).Count
+          if ($wavCount -lt 2) { throw "Expected WAV files in dataset archive, found $wavCount." }
+          "Dataset WAV files: $wavCount" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
       - name: Set up MSVC
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -97,6 +105,12 @@ jobs:
           Copy-Item build-engine/test-tone.wav build-engine/mixed-flat/audio-c.wav
           .\build-engine\samplefinder_engine_poc.exe --clap-mixed-benchmark .\build-engine\audio_model.onnx .\build-engine\mixed-flat clap_mixed_benchmark.csv
           if ((Get-Content clap_mixed_benchmark.csv).Count -lt 2) { throw "CLAP mixed benchmark CSV is empty." }
+          .\build-engine\samplefinder_engine_poc.exe --clap-benchmark .\build-engine\audio_model.onnx .\build-engine\oneshot-dataset clap-repeat.csv
+          .\build-engine\samplefinder_engine_poc.exe --clap-benchmark-silence .\build-engine\audio_model.onnx .\build-engine\oneshot-dataset clap-silence.csv
+          if ((Get-Content clap-repeat.csv).Count -lt 2) { throw "Repeat-padding benchmark produced no rows." }
+          if ((Get-Content clap-silence.csv).Count -lt 2) { throw "Silence-padding benchmark produced no rows." }
+          "## One-shot padding comparison" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "Repeat-padding and silence-padding benchmark CSVs are included in the artifact." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
       - name: Package POC
         shell: pwsh
         run: |
@@ -107,6 +121,8 @@ jobs:
           Copy-Item build-engine/audio_model.onnx package/
           Copy-Item build-engine/test-tone.wav package/
           Copy-Item Tools/analyze_mixed_benchmark.py package/
+          Copy-Item clap-repeat.csv package/
+          Copy-Item clap-silence.csv package/
           Compress-Archive -Path package/* -DestinationPath SampleFinder-AudioEngine-POC-Windows-x64.zip -Force
       - name: Upload POC artifact
         uses: actions/upload-artifact@v4
