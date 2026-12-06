@@ -104,6 +104,34 @@ void LibraryManager::loadSavedRoots()
 
     if (!roots.isEmpty())
         statusText = "Library folders restored. Ready to scan.";
+
+    // Restore the persisted index summary immediately when the plugin is opened.
+    // A new plugin build must not look like an empty library just because no scan ran yet.
+    if (databaseFile.existsAsFile())
+    {
+        sqlite3* db = nullptr;
+        if (sqlite3_open_v2(databaseFile.getFullPathName().toRawUTF8(), &db,
+                            SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nullptr) == SQLITE_OK)
+        {
+            sqlite3_stmt* statement = nullptr;
+            if (sqlite3_prepare_v2(db,
+                "SELECT COUNT(*) FROM samples WHERE scan_state=1 AND feature_duration>0;",
+                -1, &statement, nullptr) == SQLITE_OK)
+            {
+                if (sqlite3_step(statement) == SQLITE_ROW)
+                {
+                    indexedFiles = sqlite3_column_int(statement, 0);
+                    filesFound = indexedFiles;
+                    if (indexedFiles > 0)
+                        statusText = "Index ready. " + juce::String(indexedFiles)
+                            + " audio files available. Scan only when the library changes.";
+                }
+            }
+            if (statement != nullptr)
+                sqlite3_finalize(statement);
+            sqlite3_close(db);
+        }
+    }
 }
 
 void LibraryManager::saveRoots() const
