@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include <iterator>
 
 #if JUCE_WINDOWS
  #ifndef NOMINMAX
