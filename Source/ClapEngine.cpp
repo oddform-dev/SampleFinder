@@ -5,6 +5,41 @@
 #include <cmath>
 #include <vector>
 
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#endif
+
+namespace
+{
+#if JUCE_WINDOWS
+    void clapModuleAnchor() {}
+#endif
+}
+
+
+juce::File ClapEngine::getBundledModelFile()
+{
+#if JUCE_WINDOWS
+    HMODULE module = nullptr;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&clapModuleAnchor), &module))
+    {
+        wchar_t modulePath[32768] {};
+        const auto length = GetModuleFileNameW(module, modulePath, static_cast<DWORD>(std::size(modulePath)));
+        if (length > 0 && length < std::size(modulePath))
+        {
+            const juce::File binary(modulePath);
+            return binary.getParentDirectory().getParentDirectory()
+                .getChildFile("Resources").getChildFile("clap").getChildFile("audio_model.onnx");
+        }
+    }
+#endif
+    return {};
+}
+
 ClapEngine::ClapEngine(const juce::File& modelFile)
     : environment(ORT_LOGGING_LEVEL_WARNING, "SampleFinder")
 {
