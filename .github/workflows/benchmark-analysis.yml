@@ -6,9 +6,6 @@ on:
       - feature/audio-engine
     paths:
       - "benchmarks/**/*.csv"
-      - "Tools/analyze_mixed_benchmark.py"
-      - "Tools/test_analyze_mixed_benchmark.py"
-      - ".github/workflows/benchmark-analysis.yml"
   workflow_dispatch:
     inputs:
       csv_path:
@@ -86,6 +83,7 @@ jobs:
         run: |
           python - <<'PY'
           import json
+          import os
           from pathlib import Path
 
           report = json.loads(Path("benchmark-output/benchmark-report.json").read_text(encoding="utf-8"))
@@ -115,9 +113,10 @@ jobs:
           for label in labels:
               values = [str(report["top1_confusion"][label][candidate]) for candidate in labels]
               lines.append("| " + label + " | " + " | ".join(values) + " |")
-          Path("benchmark-output/benchmark-report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-          with open("${GITHUB_STEP_SUMMARY}", "a", encoding="utf-8") as summary:
-              summary.write("\n".join(lines) + "\n")
+          markdown = "\n".join(lines) + "\n"
+          Path("benchmark-output/benchmark-report.md").write_text(markdown, encoding="utf-8")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(markdown)
           PY
 
       - name: Upload benchmark report
