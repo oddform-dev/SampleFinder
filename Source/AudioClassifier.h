@@ -11,12 +11,14 @@ struct AudioClassification
     float durationSeconds = 0.0f;
     float crestFactor = 0.0f;
     float zeroCrossingRate = 0.0f;
+    float attackTimeSeconds = 0.0f;
+    float tailEnergyRatio = 0.0f;
     bool analysed = false;
 };
 
 class AudioClassifier final
 {
 public:
-    static constexpr int analysisVersion = 2;
+    static constexpr int analysisVersion = 3;
     static AudioClassification analyse(juce::AudioFormatReader& reader);
 };
