@@ -11,6 +11,7 @@ public:
     static constexpr size_t embeddingDimensions = 512;
 
     static juce::File getBundledModelFile();
+    static juce::File getBundledRuntimeFile();
     explicit ClapEngine(const juce::File& modelFile);
     ~ClapEngine() = default;
 
@@ -20,7 +21,7 @@ public:
                 std::array<float, embeddingDimensions>& embedding);
 
 private:
-    Ort::Env environment;
+    std::unique_ptr<Ort::Env> environment;
     std::unique_ptr<Ort::Session> session;
     juce::String lastError;
 
