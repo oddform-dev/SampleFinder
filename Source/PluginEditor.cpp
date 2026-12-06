@@ -248,6 +248,12 @@ void SampleFinderAudioProcessorEditor::refreshResults()
             resultButtons[(size_t)i]->setEnabled(false);
         }
     }
+
+    // The search thread finishes independently of the message thread. Explicitly
+    // invalidate both the viewed component and viewport so results appear without
+    // requiring the user to resize the plugin window.
+    resultsContent.repaint();
+    resultsViewport.repaint();
 }
 
 void SampleFinderAudioProcessorEditor::paint(juce::Graphics& g)
