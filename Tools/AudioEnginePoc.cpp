@@ -193,7 +193,9 @@ int main(int argc, char** argv)
         std::cout << "ONNX Runtime: " << version << "\\n";
         std::cout << "Execution provider: CPU (default)\\n";
 
-        if (argc > 2 && std::string(argv[1]) == "--clap-self-test")
+        if (argc > 3 && std::string(argv[1]) == "--clap-wav-self-test")
+            runClapWavSelfTest(argv[2], argv[3]);
+        else if (argc > 2 && std::string(argv[1]) == "--clap-self-test")
             runClapEncoderSelfTest(argv[2]);
         else if (argc > 2 && std::string(argv[1]) == "--self-test")
             runSigmoidSelfTest(argv[2]);
