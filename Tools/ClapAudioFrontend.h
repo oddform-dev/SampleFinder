@@ -21,6 +21,7 @@ namespace clap_frontend
     constexpr int hopSize = 480;
     constexpr int melBins = 64;
     constexpr int frames = 1001;
+    inline bool repeatPadShortClips = true;
 
     inline void check(bool ok, const std::string& message)
     {
@@ -130,13 +131,14 @@ namespace clap_frontend
             resampled[i] = wav.mono[left] + (wav.mono[right] - wav.mono[left]) * fraction;
         }
 
-        // Match LAION's 10-second repeat-pad behavior for short clips.
+        // Compare repeat-padding (default) with zero-padding for short one-shots.
         if (resampled.size() < clipSamples)
         {
             const auto original = resampled;
             resampled.resize(clipSamples);
-            for (size_t i = original.size(); i < resampled.size(); ++i)
-                resampled[i] = original[i % original.size()];
+            if (repeatPadShortClips)
+                for (size_t i = original.size(); i < resampled.size(); ++i)
+                    resampled[i] = original[i % original.size()];
         }
         else if (resampled.size() > clipSamples)
             resampled.resize(clipSamples);
