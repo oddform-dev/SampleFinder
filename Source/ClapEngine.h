@@ -10,6 +10,7 @@ class ClapEngine final
 public:
     static constexpr size_t embeddingDimensions = 512;
 
+    static juce::File getBundledModelFile();
     explicit ClapEngine(const juce::File& modelFile);
     ~ClapEngine() = default;
 
