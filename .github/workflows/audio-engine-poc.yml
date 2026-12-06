@@ -31,7 +31,10 @@ jobs:
         run: cmake -S . -B build-engine -G Ninja -DCMAKE_BUILD_TYPE=Release -DSAMPLEFINDER_BUILD_PLUGIN=OFF -DSAMPLEFINDER_BUILD_ENGINE_POC=ON
       - name: Build POC
         run: cmake --build build-engine --config Release --parallel
-      - name: Run runtime smoke test
+      - name: Download deterministic ONNX test model
+        shell: pwsh
+        run: Invoke-WebRequest -Uri "https://raw.githubusercontent.com/onnx/onnx/v1.17.0/onnx/backend/test/data/node/test_sigmoid/model.onnx" -OutFile "build-engine/sigmoid.onnx"
+      - name: Run real ONNX inference test
         run: ctest --test-dir build-engine --build-config Release --output-on-failure
       - name: Package POC
         shell: pwsh
@@ -39,6 +42,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path package | Out-Null
           Copy-Item build-engine/samplefinder_engine_poc.exe package/
           Copy-Item build-engine/onnxruntime.dll package/
+          Copy-Item build-engine/sigmoid.onnx package/
           Compress-Archive -Path package/* -DestinationPath SampleFinder-AudioEngine-POC-Windows-x64.zip -Force
       - name: Upload POC artifact
         uses: actions/upload-artifact@v4
