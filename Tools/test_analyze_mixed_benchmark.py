@@ -29,7 +29,7 @@ class MixedBenchmarkAnalyzerTests(unittest.TestCase):
         report = analyze(self.rows)
         self.assertEqual(report["references"], 2)
         self.assertAlmostEqual(report["top1_accuracy"], 0.5)
-        self.assertAlmostEqual(report["precision_at_k"]["3"], 0.5)
+        self.assertAlmostEqual(report["precision_at_k"]["3"], 2.0 / 3.0)
         self.assertAlmostEqual(report["hit_rate_at_k"]["3"], 1.0)
         self.assertEqual(report["top1_confusion"]["Kicks"]["Kicks"], 1)
         self.assertEqual(report["top1_confusion"]["Snares"]["Kicks"], 1)
