@@ -12,9 +12,10 @@ public:
 
     static juce::File getBundledModelFile();
     static juce::File getBundledRuntimeFile();
-    explicit ClapEngine(const juce::File& modelFile);
+    explicit ClapEngine(const juce::File& modelFile, bool initializeSession = false);
     ~ClapEngine() = default;
 
+    bool isRuntimeReady() const noexcept { return environment != nullptr; }
     bool isReady() const noexcept { return session != nullptr; }
     juce::String getLastError() const { return lastError; }
     bool encode(const juce::AudioBuffer<float>& audio, double sourceSampleRate,
