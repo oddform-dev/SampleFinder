@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include <sqlite3.h>
+#include "ClapEngine.h"
 
 class LibraryManager final : private juce::Thread
 {
@@ -57,6 +58,7 @@ private:
     bool scanning = false;
     juce::String classificationSummary;
     juce::File databaseFile;
+    std::unique_ptr<ClapEngine> clapEngine;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LibraryManager)
 };
