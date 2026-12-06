@@ -113,7 +113,7 @@ void LibraryManager::loadSavedRoots()
     if (clapEngine == nullptr || !clapEngine->isRuntimeReady())
         statusText = "ONNX Runtime unavailable. DSP search remains available.";
     else
-        statusText = "ONNX Runtime loaded. CLAP session disabled for staged validation; DSP search available.";
+        statusText = "ONNX Runtime DLL loaded only. Ort::Env and CLAP session disabled; DSP search available.";
 
     // Restore the persisted index summary immediately when the plugin is opened.
     // A new plugin build must not look like an empty library just because no scan ran yet.
