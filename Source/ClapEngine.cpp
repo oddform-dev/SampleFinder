@@ -17,11 +17,11 @@ namespace
 {
 #if JUCE_WINDOWS
     void clapModuleAnchor() {}
+    HMODULE onnxRuntimeModule = nullptr; // Keep the explicitly loaded runtime alive for the process lifetime.
 #endif
 }
 
-
-juce::File ClapEngine::getBundledModelFile()
+juce::File ClapEngine::getBundledRuntimeFile()
 {
 #if JUCE_WINDOWS
     HMODULE module = nullptr;
@@ -31,29 +31,44 @@ juce::File ClapEngine::getBundledModelFile()
         wchar_t modulePath[32768] {};
         const auto length = GetModuleFileNameW(module, modulePath, static_cast<DWORD>(std::size(modulePath)));
         if (length > 0 && length < std::size(modulePath))
-        {
-            const juce::File binary(modulePath);
-            return binary.getParentDirectory().getParentDirectory()
-                .getChildFile("Resources").getChildFile("clap").getChildFile("audio_model.onnx");
-        }
+            return juce::File(modulePath).getParentDirectory().getChildFile("onnxruntime.dll");
     }
 #endif
     return {};
 }
 
+juce::File ClapEngine::getBundledModelFile()
+{
+    const auto runtimeFile = getBundledRuntimeFile();
+    if (runtimeFile == juce::File()) return {};
+    return runtimeFile.getParentDirectory().getParentDirectory()
+        .getChildFile("Resources").getChildFile("clap").getChildFile("audio_model.onnx");
+}
+
 ClapEngine::ClapEngine(const juce::File& modelFile)
-    : environment(ORT_LOGGING_LEVEL_WARNING, "SampleFinder")
 {
     try
     {
+        const auto runtimeFile = getBundledRuntimeFile();
+        if (!runtimeFile.existsAsFile())
+            throw std::runtime_error("ONNX Runtime DLL not found: " + runtimeFile.getFullPathName().toStdString());
+#if JUCE_WINDOWS
+        if (onnxRuntimeModule == nullptr)
+        {
+            onnxRuntimeModule = LoadLibraryW(runtimeFile.getFullPathName().toWideCharPointer());
+            if (onnxRuntimeModule == nullptr)
+                throw std::runtime_error("Cannot load ONNX Runtime DLL. Windows error: " + std::to_string(GetLastError()));
+        }
+#endif
         if (!modelFile.existsAsFile())
             throw std::runtime_error("CLAP model not found: " + modelFile.getFullPathName().toStdString());
 
+        environment = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "SampleFinder");
         Ort::SessionOptions options;
         options.SetIntraOpNumThreads(2);
         options.SetInterOpNumThreads(1);
         options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-        session = std::make_unique<Ort::Session>(environment, modelFile.getFullPathName().toWideCharPointer(), options);
+        session = std::make_unique<Ort::Session>(*environment, modelFile.getFullPathName().toWideCharPointer(), options);
 
         if (session->GetInputCount() != 1 || session->GetOutputCount() < 1)
             throw std::runtime_error("Unexpected CLAP model input/output signature.");
