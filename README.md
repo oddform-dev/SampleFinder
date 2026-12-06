@@ -1,17 +1,13 @@
 # SampleFinder
 
-Local-first VST3 sample similarity browser for one-shot audio.
+**Active development:** [`data/oneshot-test-subset`](https://github.com/oddform-dev/SampleFinder/tree/data/oneshot-test-subset)
 
-Search modes:
-- **Exact Match** — prioritize close acoustic resemblance.
-- **Similar Vibe** — prioritize compatible timbre, transient character, spectral balance and decay.
+This default branch is an earlier project baseline and is not the current implementation. For current plugin source, DSP search, CLAP integration work, benchmark tooling and the up-to-date roadmap, switch to the active development branch above.
 
-The plugin indexes only folders explicitly selected by the user. Source audio stays in place. The local database stores compact descriptors and metadata, not audio payloads.
+## Branch guide
 
-## Status
-Phase 0: repository and build foundation. Search and indexing are not implemented yet.
+- `data/oneshot-test-subset` — active development and current integration work.
+- `feature/audio-engine` — isolated audio-engine POC and benchmark tooling.
+- `main` — earlier baseline; retained for reference.
 
-## Target
-Windows x64, VST3, JUCE/C++, GitHub Actions cloud builds, FL Studio manual acceptance testing.
-
-See `docs/PRODUCT_SPEC.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md` and `CONTRIBUTING.md`.
+See the active branch's [README](https://github.com/oddform-dev/SampleFinder/blob/data/oneshot-test-subset/README.md) for project status and layout.
