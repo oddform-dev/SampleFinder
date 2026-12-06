@@ -60,6 +60,55 @@ AudioClassification AudioClassifier::analyse(juce::AudioFormatReader& reader)
     const float rms = (float) std::sqrt(total / count);
     result.crestFactor = rms > 1.0e-6f ? peak / rms : 0.0f;
     result.zeroCrossingRate = (float) crossings / (float) count;
+
+    // Transient envelope: 5 ms RMS windows capture attack timing and tail behaviour.
+    const int envelopeWindow = juce::jmax(1, (int) std::round(reader.sampleRate * 0.005));
+    const int envelopeCount = (count + envelopeWindow - 1) / envelopeWindow;
+    std::vector<float> envelope((size_t) envelopeCount, 0.0f);
+    float envelopePeak = 0.0f;
+    int peakWindow = 0;
+    for (int window = 0; window < envelopeCount; ++window)
+    {
+        const int begin = window * envelopeWindow;
+        const int end = juce::jmin(count, begin + envelopeWindow);
+        double windowEnergy = 0.0;
+        for (int i = begin; i < end; ++i)
+            windowEnergy += (double) x[i] * x[i];
+        const float windowRms = (float) std::sqrt(windowEnergy / juce::jmax(1, end - begin));
+        envelope[(size_t) window] = windowRms;
+        if (windowRms > envelopePeak)
+        {
+            envelopePeak = windowRms;
+            peakWindow = window;
+        }
+    }
+
+    if (envelopePeak > 1.0e-6f)
+    {
+        int attackWindow = 0;
+        const float attackThreshold = envelopePeak * 0.90f;
+        for (int i = 0; i <= peakWindow; ++i)
+        {
+            if (envelope[(size_t) i] >= attackThreshold)
+            {
+                attackWindow = i;
+                break;
+            }
+        }
+        result.attackTimeSeconds = (float) (attackWindow * envelopeWindow) / (float) reader.sampleRate;
+
+        const int tailStart = juce::jmax(peakWindow + 1, (envelopeCount * 3) / 4);
+        double tailEnergy = 0.0;
+        int tailWindows = 0;
+        for (int i = tailStart; i < envelopeCount; ++i)
+        {
+            tailEnergy += (double) envelope[(size_t) i] * envelope[(size_t) i];
+            ++tailWindows;
+        }
+        result.tailEnergyRatio = tailWindows > 0
+            ? clamp01((float) (std::sqrt(tailEnergy / tailWindows) / envelopePeak))
+            : 0.0f;
+    }
     result.analysed = true;
 
     const float low = result.lowRatio;
