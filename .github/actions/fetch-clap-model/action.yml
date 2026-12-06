@@ -1,0 +1,40 @@
+name: Fetch CLAP audio encoder
+description: Downloads the CLAP HTSAT ONNX audio encoder and verifies its SHA256 when one is configured.
+
+inputs:
+  output:
+    description: Path to write audio_model.onnx to.
+    required: true
+  revision:
+    description: Hugging Face commit hash (or branch) to download. Empty means main (not reproducible).
+    required: false
+    default: ''
+  sha256:
+    description: Expected SHA256 of the model. Empty means the hash is only reported, not enforced.
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Download and verify
+      shell: pwsh
+      env:
+        OUTPUT: ${{ inputs.output }}
+        REVISION: ${{ inputs.revision }}
+        EXPECTED_SHA256: ${{ inputs.sha256 }}
+      run: |
+        $revision = if ($env:REVISION) { $env:REVISION } else { "main" }
+        $url = "https://huggingface.co/icybawss/clap-htsat-unfused-audio-encoder-onnx/resolve/$revision/audio_model.onnx"
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $env:OUTPUT) | Out-Null
+        Invoke-WebRequest -Uri $url -OutFile $env:OUTPUT
+        if ((Get-Item $env:OUTPUT).Length -lt 1000000) { throw "Downloaded CLAP model is unexpectedly small." }
+        $actual = (Get-FileHash -Algorithm SHA256 -Path $env:OUTPUT).Hash.ToLowerInvariant()
+        "CLAP model revision ``$revision``, SHA256 ``$actual``" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+        if ($env:EXPECTED_SHA256) {
+          if ($actual -ne $env:EXPECTED_SHA256.Trim().ToLowerInvariant()) {
+            throw "CLAP model SHA256 mismatch. Expected $($env:EXPECTED_SHA256), got $actual."
+          }
+        } else {
+          Write-Host "::warning title=CLAP model is not pinned::Set repository variables CLAP_MODEL_REVISION (a Hugging Face commit hash) and CLAP_MODEL_SHA256 to $actual so builds are reproducible."
+        }
