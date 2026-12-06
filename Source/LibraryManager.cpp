@@ -250,7 +250,9 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
 
     struct Candidate { SearchResult result; float distance = 1.0f; };
     std::vector<Candidate> candidates;
+    std::vector<Candidate> fallbackCandidates;
     candidates.reserve((size_t) juce::jmax(0, total));
+    fallbackCandidates.reserve((size_t) juce::jmax(0, total));
     const auto referencePath = referenceFile.getFullPathName();
     int processed = 0;
     int stepResult = SQLITE_OK;
@@ -272,11 +274,7 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
         const auto candidateCategory = inferCategory(path, str(2));
         // Exact Match and Similar Vibe both stay within the same sound family. Similar Vibe
         // changes timbre weighting, not the semantic class, preventing tonal shots in kick results.
-        if (candidateCategory != referenceCategory)
-        {
-            if (progress && (processed % 256) == 0) progress(processed, total);
-            continue;
-        }
+        const bool sameCategory = candidateCategory == referenceCategory;
 
         const float low = (float) sqlite3_column_double(statement, 3);
         const float mid = (float) sqlite3_column_double(statement, 4);
@@ -328,7 +326,10 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
         candidate.result.category = candidateCategory;
         candidate.result.durationSeconds = duration;
         candidate.distance = distance;
-        candidates.push_back(std::move(candidate));
+        if (sameCategory)
+            candidates.push_back(candidate);
+        else
+            fallbackCandidates.push_back(std::move(candidate));
         if (progress && (processed % 256) == 0) progress(processed, total);
     }
     if (stepResult != SQLITE_DONE)
@@ -336,6 +337,11 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
     sqlite3_finalize(statement);
     sqlite3_close(db);
     if (error.isNotEmpty()) return results;
+
+    // If the coarse filename/audio classifier found no same-family samples, fall back to
+    // the closest items across the whole library rather than returning an empty result set.
+    if (candidates.empty() && !fallbackCandidates.empty())
+        candidates.swap(fallbackCandidates);
 
     std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
     const int count = juce::jmin(limit, (int) candidates.size());
@@ -347,7 +353,7 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
     }
     if (progress) progress(total, total);
     if (total == 0) error = "The index contains no analysed audio samples. Run Scan Library first.";
-    else if (results.isEmpty()) error = "No matches in category " + referenceCategory + ". Check sample names or choose Similar Vibe.";
+    else if (results.isEmpty()) error = "No analysed samples were available for ranking.";
     return results;
 }
 
