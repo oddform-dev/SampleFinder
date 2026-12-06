@@ -288,10 +288,17 @@ void SampleFinderAudioProcessorEditor::resized()
     area.removeFromTop(12);
     resultsHeading.setBounds(area.removeFromTop(24));
     area.removeFromTop(6);
-    const int rowHeight = juce::jmax(28, juce::jmin(42, area.getHeight() / 12));
-    for (auto& button : resultButtons)
-    {
-        button->setBounds(area.removeFromTop(rowHeight));
-        area.removeFromTop(3);
-    }
+
+    // The result buttons live inside the viewport's content component.
+    // Give the viewport the remaining editor area and size the content so all
+    // ten result rows are laid out in its own coordinate space.
+    resultsViewport.setBounds(area);
+    const int rowHeight = juce::jmax(28, juce::jmin(42, area.getHeight() / 10));
+    const int rowGap = 3;
+    const int contentHeight = 10 * (rowHeight + rowGap);
+    resultsContent.setSize(area.getWidth(), juce::jmax(area.getHeight(), contentHeight));
+
+    for (int i = 0; i < (int) resultButtons.size(); ++i)
+        resultButtons[(size_t)i]->setBounds(0, i * (rowHeight + rowGap),
+                                            resultsContent.getWidth(), rowHeight);
 }
