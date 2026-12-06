@@ -21,18 +21,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Set up MSVC
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: ilammy/msvc-dev-cmd@v1.13.0
         with:
           arch: x64
       - name: Set up CMake and Ninja
-        uses: lukka/get-cmake@latest
+        uses: lukka/get-cmake@v4.3.0
+        with:
+          cmakeVersion: 3.31.6
+          ninjaVersion: 1.12.1
       - name: Download CLAP HTSAT model
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path build/clap | Out-Null
-          $modelUrl = "https://huggingface.co/icybawss/clap-htsat-unfused-audio-encoder-onnx/resolve/main/audio_model.onnx"
-          Invoke-WebRequest -Uri $modelUrl -OutFile build/clap/audio_model.onnx
-          if ((Get-Item build/clap/audio_model.onnx).Length -lt 1000000) { throw "Downloaded CLAP model is unexpectedly small." }
+        uses: ./.github/actions/fetch-clap-model
+        with:
+          output: build/clap/audio_model.onnx
+          revision: ${{ vars.CLAP_MODEL_REVISION }}
+          sha256: ${{ vars.CLAP_MODEL_SHA256 }}
       - name: Configure
         shell: pwsh
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSAMPLEFINDER_BUILD_PLUGIN=ON

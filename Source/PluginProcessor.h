@@ -6,7 +6,7 @@ class SampleFinderAudioProcessor final : public juce::AudioProcessor
 {
 public:
     SampleFinderAudioProcessor();
-    ~SampleFinderAudioProcessor() override = default;
+    ~SampleFinderAudioProcessor() override;
     void prepareToPlay(double, int) override;
     void releaseResources() override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
@@ -31,6 +31,7 @@ public:
 private:
     LibraryManager libraryManager;
     juce::AudioFormatManager previewFormats;
+    juce::TimeSliceThread previewReadThread { "SampleFinder preview read" }; // must outlive previewTransport
     juce::AudioTransportSource previewTransport;
     std::unique_ptr<juce::AudioFormatReaderSource> previewReaderSource;
     juce::AudioBuffer<float> previewBuffer;

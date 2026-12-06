@@ -4,11 +4,11 @@ Local-first Windows x64 VST3 plugin for finding one-shot samples by audio simila
 
 ## Current development state
 
-The active development branch is `data/oneshot-test-subset`. It contains the current plugin source, SQLite library index, DSP-based search, and staged CLAP/ONNX integration work.
+Work in progress. Implemented in code: library scanning into a local SQLite index, signal-statistics analysis, DSP-feature search (Exact Match / Similar Vibe), and in-plugin preview playback.
 
-**Important:** CLAP is not yet a validated production search path. The current branch contains the CLAP engine and integration scaffolding, but runtime initialization was deliberately staged after earlier host crashes. Treat CLAP integration as experimental until the full VST3 path passes CI and FL Studio acceptance tests.
+**CLAP remains staged, not enabled as a production search path.** The ONNX Runtime DLL loading path is present, but full runtime/session initialization and embedding search require validation in the Windows VST3 host. Do not treat CLAP as production-ready until CI and FL Studio acceptance tests pass.
 
-The `main` branch is an earlier baseline. `feature/audio-engine` contains the separate audio-engine POC and benchmark tooling. These branches are not identical; see the active branch before reviewing code.
+The `main` branch is an earlier baseline. `feature/audio-engine` contains the separate audio-engine proof of concept and benchmark tooling. These branches are not identical; review the active development branch when comparing implementation details.
 
 ## Repository layout
 

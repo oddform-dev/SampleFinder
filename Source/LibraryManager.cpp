@@ -1,5 +1,6 @@
 #include "LibraryManager.h"
 #include "AudioClassifier.h"
+#include "EmbeddingCodec.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -8,7 +9,8 @@
 namespace
 {
     constexpr int databaseSchemaVersion = 6;
-    constexpr int clapEmbeddingVersion = 1;
+    constexpr int clapEmbeddingVersion = 2; // 2: int8 + scale blob (see EmbeddingCodec.h); 1 was raw float32
+    static_assert(embedding_codec::dimensions == ClapEngine::embeddingDimensions, "embedding size mismatch");
     constexpr int batchSize = 500;
 
     juce::String sqliteError(sqlite3* db, const juce::String& operation)
@@ -26,6 +28,72 @@ namespace
         sqlite3_free(message);
         return false;
     }
+
+    // Splits on non-alphanumerics, letter/digit boundaries and camelCase, then lower-cases.
+    juce::StringArray tokenise(const juce::String& text)
+    {
+        juce::StringArray tokens;
+        juce::String current;
+        auto flush = [&]
+        {
+            if (current.isNotEmpty())
+            {
+                tokens.add(current.toLowerCase());
+                current.clear();
+            }
+        };
+
+        juce::juce_wchar previous = 0;
+        for (auto c : text)
+        {
+            if (!juce::CharacterFunctions::isLetterOrDigit(c))
+            {
+                flush();
+                previous = 0;
+                continue;
+            }
+            if (previous != 0)
+            {
+                const bool digitBoundary = juce::CharacterFunctions::isDigit(c) != juce::CharacterFunctions::isDigit(previous);
+                const bool camelBoundary = juce::CharacterFunctions::isLowerCase(previous) && juce::CharacterFunctions::isUpperCase(c);
+                if (digitBoundary || camelBoundary)
+                    flush();
+            }
+            current += juce::String::charToString(c);
+            previous = c;
+        }
+        flush();
+        return tokens;
+    }
+
+    // Whole-token match (optionally plural). Prefix matching is only for long, unambiguous stems.
+    bool hasWord(const juce::StringArray& tokens, const juce::String& word, bool allowPrefix = false)
+    {
+        for (const auto& token : tokens)
+        {
+            if (token == word || token == word + "s")
+                return true;
+            if (allowPrefix && token.startsWith(word))
+                return true;
+        }
+        return false;
+    }
+
+    juce::String inferCategoryFromText(const juce::String& text, const juce::String& stored)
+    {
+        const auto tokens = tokenise(text);
+        if (hasWord(tokens, "kick", true)) return "Kick";
+        if (hasWord(tokens, "snare", true)) return "Snare";
+        if (hasWord(tokens, "clap", true)) return "Clap";
+        if (hasWord(tokens, "hat") || hasWord(tokens, "hihat")) return "Hi-hat";
+        if (hasWord(tokens, "bass") || hasWord(tokens, "808") || hasWord(tokens, "sub")) return "Bass";
+        if (hasWord(tokens, "perc", true) || hasWord(tokens, "rim") || hasWord(tokens, "tom")) return "Percussion";
+        if (hasWord(tokens, "fx") || hasWord(tokens, "sfx") || hasWord(tokens, "impact") || hasWord(tokens, "riser")) return "Tonal / FX";
+        return stored.isNotEmpty() ? stored : juce::String("Unknown");
+    }
+
+    // Tunable. Added to the distance when the labels differ, instead of excluding the sample.
+    constexpr float categoryMismatchPenalty = 0.15f;
 
     class Statement
     {
@@ -195,27 +263,34 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
             && clapEngine->encode(audio, reader->sampleRate, referenceEmbedding);
     }
 
-    auto inferCategory = [](const juce::String& path, const juce::String& stored)
+    double referenceNorm = 0.0;
+    if (hasReferenceEmbedding)
     {
-        const auto text = path.toLowerCase().replaceCharacter('-', ' ').replaceCharacter('_', ' ');
-        auto has = [&text](const juce::String& word)
-        {
-            return text.containsWholeWord(word) || text.contains(word);
-        };
-        // Filename/folder labels are strong hints for one-shot libraries and override the
-        // current coarse spectral classifier, which often confuses kicks and bass shots.
-        if (has("kick") || has("kicks")) return juce::String("Kick");
-        if (has("snare") || has("snares")) return juce::String("Snare");
-        if (has("clap") || has("claps")) return juce::String("Clap");
-        if (has("hihat") || has("hi hat") || has("hat") || has("hats")) return juce::String("Hi-hat");
-        if (has("bass") || has("808") || has("sub")) return juce::String("Bass");
-        if (has("perc") || has("percussion") || has("rim") || has("tom")) return juce::String("Percussion");
-        if (has("fx") || has("sfx") || has("impact") || has("riser")) return juce::String("Tonal / FX");
-        return stored.isNotEmpty() ? stored : juce::String("Unknown");
+        for (const auto value : referenceEmbedding)
+            referenceNorm += static_cast<double>(value) * value;
+        referenceNorm = std::sqrt(referenceNorm);
+    }
+
+    // Category hints come from the path relative to the library root (same rule for the
+    // reference and for candidates), so the user's own parent folders cannot leak into labels.
+    juce::StringArray rootPrefixes;
+    for (const auto& rootPath : getRoots())
+    {
+        auto prefix = juce::File(rootPath).getFullPathName();
+        if (!prefix.endsWithChar(juce::File::getSeparatorChar()))
+            prefix << juce::File::getSeparatorString();
+        rootPrefixes.add(prefix);
+    }
+    auto labelText = [&rootPrefixes](const juce::String& fullPath) -> juce::String
+    {
+        for (const auto& prefix : rootPrefixes)
+            if (fullPath.startsWithIgnoreCase(prefix))
+                return fullPath.substring(prefix.length());
+        const juce::File file(fullPath);
+        return file.getFileName() + " " + file.getParentDirectory().getFileName();
     };
 
-    const auto referenceCategory = inferCategory(referenceFile.getFileNameWithoutExtension()
-        + " " + referenceFile.getParentDirectory().getFileName(), reference.category);
+    const auto referenceCategory = inferCategoryFromText(labelText(referenceFile.getFullPathName()), reference.category);
 
     sqlite3* db = nullptr;
     const auto openResult = sqlite3_open_v2(databaseFile.getFullPathName().toRawUTF8(), &db,
@@ -250,9 +325,7 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
 
     struct Candidate { SearchResult result; float distance = 1.0f; };
     std::vector<Candidate> candidates;
-    std::vector<Candidate> fallbackCandidates;
     candidates.reserve((size_t) juce::jmax(0, total));
-    fallbackCandidates.reserve((size_t) juce::jmax(0, total));
     const auto referencePath = referenceFile.getFullPathName();
     int processed = 0;
     int stepResult = SQLITE_OK;
@@ -271,9 +344,7 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
             continue;
         }
 
-        const auto candidateCategory = inferCategory(path, str(2));
-        // Exact Match and Similar Vibe both stay within the same sound family. Similar Vibe
-        // changes timbre weighting, not the semantic class, preventing tonal shots in kick results.
+        const auto candidateCategory = inferCategoryFromText(labelText(path), str(2));
         const bool sameCategory = candidateCategory == referenceCategory;
 
         const float low = (float) sqlite3_column_double(statement, 3);
@@ -300,25 +371,20 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
 
         if (hasReferenceEmbedding)
         {
-            const auto* blob = static_cast<const float*>(sqlite3_column_blob(statement, 11));
+            const void* blob = sqlite3_column_blob(statement, 11);
             const int bytes = sqlite3_column_bytes(statement, 11);
-            if (blob != nullptr && bytes == static_cast<int>(sizeof(float) * ClapEngine::embeddingDimensions))
+            double cosine = 0.0;
+            if (blob != nullptr && bytes > 0
+                && embedding_codec::cosine(referenceEmbedding.data(), referenceNorm, blob, (size_t) bytes, cosine))
             {
-                double dot = 0.0, normA = 0.0, normB = 0.0;
-                for (size_t i = 0; i < ClapEngine::embeddingDimensions; ++i)
-                {
-                    dot += static_cast<double>(referenceEmbedding[i]) * blob[i];
-                    normA += static_cast<double>(referenceEmbedding[i]) * referenceEmbedding[i];
-                    normB += static_cast<double>(blob[i]) * blob[i];
-                }
-                if (normA > 1.0e-16 && normB > 1.0e-16)
-                {
-                    const double cosine = juce::jlimit(-1.0, 1.0, dot / std::sqrt(normA * normB));
-                    const float clapDistance = static_cast<float>((1.0 - cosine) * 0.5);
-                    distance = 0.65f * clapDistance + 0.35f * distance;
-                }
+                const float clapDistance = static_cast<float>((1.0 - cosine) * 0.5);
+                distance = 0.65f * clapDistance + 0.35f * distance;
             }
         }
+
+        // Soft category preference: a mislabelled sample is ranked lower, not hidden.
+        if (!sameCategory)
+            distance += categoryMismatchPenalty;
 
         Candidate candidate;
         candidate.result.path = path;
@@ -326,10 +392,7 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
         candidate.result.category = candidateCategory;
         candidate.result.durationSeconds = duration;
         candidate.distance = distance;
-        if (sameCategory)
-            candidates.push_back(candidate);
-        else
-            fallbackCandidates.push_back(std::move(candidate));
+        candidates.push_back(std::move(candidate));
         if (progress && (processed % 256) == 0) progress(processed, total);
     }
     if (stepResult != SQLITE_DONE)
@@ -337,11 +400,6 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
     sqlite3_finalize(statement);
     sqlite3_close(db);
     if (error.isNotEmpty()) return results;
-
-    // If the coarse filename/audio classifier found no same-family samples, fall back to
-    // the closest items across the whole library rather than returning an empty result set.
-    if (candidates.empty() && !fallbackCandidates.empty())
-        candidates.swap(fallbackCandidates);
 
     std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
     const int count = juce::jmin(limit, (int) candidates.size());
@@ -637,6 +695,7 @@ void LibraryManager::run()
 
         if (!execute(db, "BEGIN IMMEDIATE;", error))
             break;
+        bool inTransaction = true;
 
         juce::Array<juce::File> pending;
         pending.add(root);
@@ -644,7 +703,7 @@ void LibraryManager::run()
         int rootFound = 0, rootIndexed = 0, rootFolders = 0;
         bool rootComplete = true;
 
-        while (!pending.isEmpty() && !threadShouldExit())
+        while (!pending.isEmpty() && rootComplete && !threadShouldExit())
         {
             const auto folder = pending.removeAndReturn(pending.size() - 1);
             const auto canonical = folder.getFullPathName();
@@ -684,6 +743,7 @@ void LibraryManager::run()
                     && sqlite3_column_int(lookup.get(), 2) == AudioClassifier::analysisVersion
                     && (clapEngine == nullptr || !clapEngine->isReady()
                         || sqlite3_column_int(lookup.get(), 3) == clapEmbeddingVersion);
+                lookup.reset(); // no pending read statement may stay open across a COMMIT
 
                 if (unchanged)
                 {
@@ -721,6 +781,10 @@ void LibraryManager::run()
                             && clapEngine->encode(audio, reader->sampleRate, embedding);
                     }
 
+                    std::array<std::uint8_t, embedding_codec::quantizedBytes> packedEmbedding {};
+                    if (hasEmbedding)
+                        hasEmbedding = embedding_codec::encode(embedding.data(), embedding.size(), packedEmbedding.data());
+
                     upsert.reset();
                     sqlite3_bind_int64(upsert.get(), 1, rootId);
                     sqlite3_bind_text(upsert.get(), 2, path.toRawUTF8(), -1, SQLITE_TRANSIENT);
@@ -745,7 +809,7 @@ void LibraryManager::run()
                     sqlite3_bind_double(upsert.get(), 21, classification.attackTimeSeconds);
                     sqlite3_bind_double(upsert.get(), 22, classification.tailEnergyRatio);
                     if (hasEmbedding)
-                        sqlite3_bind_blob(upsert.get(), 23, embedding.data(), static_cast<int>(sizeof(float) * embedding.size()), SQLITE_TRANSIENT);
+                        sqlite3_bind_blob(upsert.get(), 23, packedEmbedding.data(), static_cast<int>(packedEmbedding.size()), SQLITE_TRANSIENT);
                     else
                         sqlite3_bind_null(upsert.get(), 23);
                     sqlite3_bind_int(upsert.get(), 24, hasEmbedding ? clapEmbeddingVersion : 0);
@@ -761,16 +825,30 @@ void LibraryManager::run()
 
                 if ((rootFound % batchSize) == 0)
                 {
+                    // Commit every batch so a cancel or a crash keeps the work already done.
+                    if (!execute(db, "COMMIT;", error))
+                    {
+                        rootComplete = false;
+                        break;
+                    }
+                    inTransaction = false;
+                    if (!execute(db, "BEGIN IMMEDIATE;", error))
+                    {
+                        rootComplete = false;
+                        break;
+                    }
+                    inTransaction = true;
                     setStatus("Indexing... " + juce::String(rootFound) + " files in " + root.getFileName(),
                               totalFound + rootFound, totalFolders + rootFolders, totalIndexed + rootIndexed);
                 }
             }
         }
 
-        if (threadShouldExit())
-            rootComplete = false;
+        // A cancelled scan did not see every file, so it must not delete "missing" ones.
+        // Cancel is not an error: the batches written so far are committed below.
+        const bool rootCancelled = threadShouldExit();
 
-        if (rootComplete)
+        if (rootComplete && !rootCancelled)
         {
             Statement removeMissing(db, "DELETE FROM samples WHERE root_id=?1 AND last_seen_scan<>?2;");
             if (!removeMissing.valid())
@@ -790,10 +868,9 @@ void LibraryManager::run()
             }
         }
 
-        if (rootComplete)
-            execute(db, "COMMIT;", error);
-        else
-            execute(db, "ROLLBACK;", error);
+        // On error only the current (uncommitted) batch is rolled back.
+        if (inTransaction)
+            execute(db, rootComplete ? "COMMIT;" : "ROLLBACK;", error);
 
         if (rootComplete)
         {

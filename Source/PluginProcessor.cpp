@@ -5,6 +5,15 @@ SampleFinderAudioProcessor::SampleFinderAudioProcessor()
     : AudioProcessor(BusesProperties().withInput("Input", juce::AudioChannelSet::stereo(), true).withOutput("Output", juce::AudioChannelSet::stereo(), true))
 {
     previewFormats.registerBasicFormats();
+    previewReadThread.startThread();
+}
+
+SampleFinderAudioProcessor::~SampleFinderAudioProcessor()
+{
+    previewTransport.stop();
+    previewTransport.setSource(nullptr);
+    previewReadThread.stopThread(2000);
+    previewReaderSource.reset();
 }
 
 void SampleFinderAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -25,7 +34,7 @@ void SampleFinderAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
     {
         if (buffer.getNumSamples() > previewBuffer.getNumSamples())
             return;
-        previewBuffer.clear();
+        previewBuffer.clear(0, buffer.getNumSamples());
         juce::AudioSourceChannelInfo info(&previewBuffer, 0, buffer.getNumSamples());
         previewTransport.getNextAudioBlock(info);
         for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
@@ -44,7 +53,8 @@ bool SampleFinderAudioProcessor::loadPreviewFile(const juce::File& file)
     previewReaderSource.reset();
     const auto sourceSampleRate = reader->sampleRate;
     previewReaderSource = std::make_unique<juce::AudioFormatReaderSource>(reader.release(), true);
-    previewTransport.setSource(previewReaderSource.get(), 0, nullptr, sourceSampleRate);
+    // Read-ahead on a background thread: the audio callback never touches the disk.
+    previewTransport.setSource(previewReaderSource.get(), 32768, &previewReadThread, sourceSampleRate);
     previewTransport.setPosition(0.0);
     previewTransport.start();
     return true;
