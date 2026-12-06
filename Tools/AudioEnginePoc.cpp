@@ -4,6 +4,9 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -117,6 +120,144 @@ namespace
         std::cout << "CLAP WAV INFERENCE: PASS\\n";
     }
 
+
+    std::string csvEscape(const std::string& value)
+    {
+        std::string result = "\"";
+        for (const char c : value)
+        {
+            if (c == '"') result += "\"\"";
+            else result += c;
+        }
+        result += '"';
+        return result;
+    }
+
+    std::vector<float> encodeWav(Ort::Session& session, const std::string& path)
+    {
+        const auto wav = clap_frontend::readWav(path);
+        const auto waveform = clap_frontend::resampleAndPad(wav);
+        const auto features = clap_frontend::makeLogMel(waveform);
+        Ort::AllocatorWithDefaultOptions allocator;
+        auto inputName = session.GetInputNameAllocated(0, allocator);
+        auto outputName = session.GetOutputNameAllocated(0, allocator);
+        constexpr std::array<int64_t, 4> shape{1, 1, 1001, 64};
+        auto memoryInfo = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        auto inputTensor = Ort::Value::CreateTensor<float>(
+            memoryInfo, const_cast<float*>(features.data()), features.size(), shape.data(), shape.size());
+        const char* inputNames[] = { inputName.get() };
+        const char* outputNames[] = { outputName.get() };
+        auto outputs = session.Run(Ort::RunOptions{nullptr}, inputNames, &inputTensor, 1, outputNames, 1);
+        require(!outputs.empty() && outputs[0].IsTensor(), "CLAP returned no embedding for: " + path);
+        const auto count = outputs[0].GetTensorTypeAndShapeInfo().GetElementCount();
+        require(count == 512, "Expected 512 embedding values for: " + path);
+        const float* values = outputs[0].GetTensorData<float>();
+        std::vector<float> embedding(values, values + count);
+        for (const auto value : embedding)
+            require(std::isfinite(value), "Embedding contains NaN or infinity: " + path);
+        return embedding;
+    }
+
+    double cosineSimilarity(const std::vector<float>& a, const std::vector<float>& b)
+    {
+        require(a.size() == b.size() && !a.empty(), "Embedding dimensions do not match.");
+        double dot = 0.0, normA = 0.0, normB = 0.0;
+        for (size_t i = 0; i < a.size(); ++i)
+        {
+            dot += static_cast<double>(a[i]) * b[i];
+            normA += static_cast<double>(a[i]) * a[i];
+            normB += static_cast<double>(b[i]) * b[i];
+        }
+        require(normA > 1.0e-16 && normB > 1.0e-16, "Cannot compare a zero embedding.");
+        return dot / std::sqrt(normA * normB);
+    }
+
+    void runClapFolderSearch(const char* modelPathUtf8, const char* referencePathUtf8,
+                             const char* folderPathUtf8, int limit, const char* csvPathUtf8)
+    {
+        const auto root = std::filesystem::u8path(folderPathUtf8);
+        require(std::filesystem::exists(root) && std::filesystem::is_directory(root),
+                "Candidate folder does not exist or is not a directory.");
+
+        std::vector<std::filesystem::path> files;
+        std::error_code ec;
+        for (std::filesystem::recursive_directory_iterator it(root,
+                 std::filesystem::directory_options::skip_permission_denied, ec), end;
+             it != end; it.increment(ec))
+        {
+            if (ec) { ec.clear(); continue; }
+            if (!it->is_regular_file(ec)) continue;
+            auto extension = it->path().extension().u8string();
+            std::transform(extension.begin(), extension.end(), extension.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (extension == ".wav") files.push_back(it->path());
+        }
+        std::sort(files.begin(), files.end());
+        require(!files.empty(), "No WAV files found in candidate folder.");
+
+        auto environment = makeEnvironment();
+        Ort::SessionOptions options;
+        options.SetIntraOpNumThreads(2);
+        options.SetInterOpNumThreads(1);
+        options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+        const auto modelPath = toWidePath(modelPathUtf8);
+        std::cout << "Loading CLAP encoder once for batch search...\n";
+        Ort::Session session(environment, modelPath.c_str(), options);
+
+        const auto reference = encodeWav(session, referencePathUtf8);
+        std::cout << "Reference embedding: 512 dimensions\n";
+        std::vector<std::pair<double, std::string>> ranked;
+        const auto referenceCanonical = std::filesystem::weakly_canonical(
+            std::filesystem::u8path(referencePathUtf8), ec);
+        int processed = 0, failed = 0;
+        const int maxFiles = std::max(1, limit);
+        for (const auto& file : files)
+        {
+            if (processed >= maxFiles) break;
+            const auto candidateCanonical = std::filesystem::weakly_canonical(file, ec);
+            if (!ec && candidateCanonical == referenceCanonical) { ec.clear(); continue; }
+            ec.clear();
+            const auto path = file.u8string();
+            try
+            {
+                const auto candidate = encodeWav(session, path);
+                ranked.emplace_back(cosineSimilarity(reference, candidate), path);
+                ++processed;
+            }
+            catch (const std::exception& e)
+            {
+                ++failed;
+                std::cerr << "SKIP: " << path << " (" << e.what() << ")\n";
+            }
+            if ((processed + failed) % 10 == 0)
+                std::cout << "Processed " << (processed + failed) << " / " << std::min<int>(maxFiles, static_cast<int>(files.size())) << "\n";
+        }
+        require(!ranked.empty(), "No candidate WAV files could be analyzed.");
+        std::sort(ranked.begin(), ranked.end(),
+                  [](const auto& a, const auto& b) { return a.first > b.first; });
+
+        std::ofstream csv(std::filesystem::u8path(csvPathUtf8), std::ios::binary);
+        require(csv.good(), "Cannot create CSV report.");
+        csv << "rank,cosine_similarity,file\n";
+        const int shown = std::min<int>(30, static_cast<int>(ranked.size()));
+        std::cout << "\nTop " << shown << " matches (cosine similarity):\n";
+        for (int i = 0; i < static_cast<int>(ranked.size()); ++i)
+        {
+            csv << (i + 1) << ',' << std::fixed << std::setprecision(7)
+                << ranked[i].first << ',' << csvEscape(ranked[i].second) << "\n";
+            if (i < shown)
+                std::cout << std::setw(2) << (i + 1) << ". "
+                          << std::fixed << std::setprecision(5) << ranked[i].first
+                          << "  " << ranked[i].second << "\n";
+        }
+        csv.close();
+        std::cout << "\nAnalyzed: " << processed << ", skipped: " << failed
+                  << ", WAV files discovered: " << files.size() << "\n";
+        std::cout << "CSV report: " << csvPathUtf8 << "\n";
+        std::cout << "NOTE: scores are cosine similarity, not calibrated probabilities.\n";
+        std::cout << "CLAP FOLDER SEARCH: PASS\n";
+    }
+
     void runClapEncoderSelfTest(const char* modelPathUtf8)
     {
         auto environment = makeEnvironment();
@@ -195,12 +336,18 @@ int main(int argc, char** argv)
 
         if (argc > 3 && std::string(argv[1]) == "--clap-wav-self-test")
             runClapWavSelfTest(argv[2], argv[3]);
+        else if (argc > 5 && std::string(argv[1]) == "--clap-search")
+        {
+            const int limit = argc > 5 ? std::max(1, std::atoi(argv[5])) : 50;
+            const char* csvPath = argc > 6 ? argv[6] : "clap_similarity.csv";
+            runClapFolderSearch(argv[2], argv[3], argv[4], limit, csvPath);
+        }
         else if (argc > 2 && std::string(argv[1]) == "--clap-self-test")
             runClapEncoderSelfTest(argv[2]);
         else if (argc > 2 && std::string(argv[1]) == "--self-test")
             runSigmoidSelfTest(argv[2]);
         else
-            std::cout << "Usage: samplefinder_engine_poc.exe --clap-wav-self-test <audio_encoder.onnx> <input.wav>\\n";
+            std::cout << "Usage: samplefinder_engine_poc.exe --clap-wav-self-test <audio_model.onnx> <input.wav> | --clap-search <audio_model.onnx> <reference.wav> <folder> [limit] [report.csv]\n";
         return 0;
     }
     catch (const std::exception& exception)
