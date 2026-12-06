@@ -1,0 +1,150 @@
+name: Benchmark Analysis
+
+on:
+  push:
+    branches:
+      - feature/audio-engine
+    paths:
+      - "benchmarks/**/*.csv"
+      - "Tools/analyze_mixed_benchmark.py"
+      - "Tools/test_analyze_mixed_benchmark.py"
+      - ".github/workflows/benchmark-analysis.yml"
+  workflow_dispatch:
+    inputs:
+      csv_path:
+        description: "Path to benchmark CSV inside the repository"
+        required: true
+        default: "benchmarks/siik/siik_mixed_report.csv"
+        type: string
+      label_depth:
+        description: "Parent-folder depth used as category label"
+        required: true
+        default: "1"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze labeled mixed benchmark
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run analyzer unit tests
+        working-directory: Tools
+        run: python -m unittest -v test_analyze_mixed_benchmark.py
+
+      - name: Select benchmark input
+        id: input
+        shell: bash
+        env:
+          DISPATCH_CSV_PATH: ${{ inputs.csv_path }}
+          DISPATCH_LABEL_DEPTH: ${{ inputs.label_depth }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            csv_path="$DISPATCH_CSV_PATH"
+            label_depth="$DISPATCH_LABEL_DEPTH"
+          else
+            csv_path="benchmarks/siik/siik_mixed_report.csv"
+            label_depth="1"
+          fi
+
+          if [ ! -f "$csv_path" ]; then
+            echo "::error::Benchmark CSV not found: $csv_path"
+            exit 1
+          fi
+
+          case "$label_depth" in
+            ''|*[!0-9]*|0)
+              echo "::error::label_depth must be a positive integer"
+              exit 1
+              ;;
+          esac
+
+          echo "csv_path=$csv_path" >> "$GITHUB_OUTPUT"
+          echo "label_depth=$label_depth" >> "$GITHUB_OUTPUT"
+
+      - name: Analyze benchmark
+        env:
+          CSV_PATH: ${{ steps.input.outputs.csv_path }}
+          LABEL_DEPTH: ${{ steps.input.outputs.label_depth }}
+        run: |
+          mkdir -p benchmark-output
+          python Tools/analyze_mixed_benchmark.py "$CSV_PATH" \
+            --label-depth "$LABEL_DEPTH" \
+            --json benchmark-output/benchmark-report.json | tee benchmark-output/benchmark-report.txt
+
+      - name: Create GitHub summary
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          report = json.loads(Path("benchmark-output/benchmark-report.json").read_text(encoding="utf-8"))
+          lines = [
+              "# Mixed Benchmark Analysis",
+              "",
+              f"- References: **{report['references']}**",
+              f"- Categories: **{', '.join(report['labels'])}**",
+              f"- Top-1 accuracy: **{report['top1_accuracy']:.2%}**",
+              f"- Macro Top-1 accuracy: **{report['macro_top1_accuracy']:.2%}**",
+              "",
+              "## Retrieval metrics",
+              "",
+              "| Metric | Score |",
+              "|---|---:|",
+          ]
+          for k in (1, 3, 5, 10):
+              lines.append(f"| Precision@{k} | {report['precision_at_k'][str(k)]:.2%} |")
+              lines.append(f"| Hit Rate@{k} | {report['hit_rate_at_k'][str(k)]:.2%} |")
+          lines += [
+              "",
+              "## Within-category retrieval",
+              "",
+              "These metrics measure category agreement within the top-10 CSV results, not subjective sound similarity.",
+              "",
+              "| Category | Queries | Top-1 | Hit@5 | MRR@10 | Mean first-match rank |",
+              "|---|---:|---:|---:|---:|---:|",
+          ]
+          for label, metrics in report["per_class"].items():
+              mean_rank = metrics["mean_first_match_rank_at_10"]
+              mean_rank_text = f"{mean_rank:.2f}" if mean_rank is not None else "Not found"
+              lines.append(
+                  f"| {label} | {metrics['references']} | {metrics['top1_accuracy']:.2%} | "
+                  f"{metrics['hit_rate_at_k']['5']:.2%} | {metrics['mrr_at_10']:.3f} | {mean_rank_text} |"
+              )
+          lines += ["", "### First same-category result rank distribution", ""]
+          for label, metrics in report["per_class"].items():
+              distribution = metrics["first_match_rank_distribution"]
+              compact = ", ".join(f"rank {rank}: {count}" for rank, count in distribution.items()) or "No matches in top 10"
+              lines.append(f"- **{label}:** {compact}")
+          labels = report["labels"]
+          lines += ["", "## Top-1 confusion matrix", "", "Rows = actual category; columns = predicted category.", ""]
+          lines.append("| Actual \\ Predicted | " + " | ".join(labels) + " |")
+          lines.append("|" + "---|" * (len(labels) + 1))
+          for label in labels:
+              values = [str(report["top1_confusion"][label][candidate]) for candidate in labels]
+              lines.append("| " + label + " | " + " | ".join(values) + " |")
+          lines += ["", f"> {report['ranking_scope']}", ""]
+          markdown = "\n".join(lines) + "\n"
+          Path("benchmark-output/benchmark-report.md").write_text(markdown, encoding="utf-8")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(markdown)
+          PY
+
+      - name: Upload benchmark report
+        uses: actions/upload-artifact@v4
+        with:
+          name: mixed-benchmark-analysis
+          path: benchmark-output/
+          if-no-files-found: error
+          retention-days: 30

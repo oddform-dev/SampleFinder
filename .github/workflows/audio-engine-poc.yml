@@ -1,0 +1,116 @@
+name: Audio Engine POC
+
+on:
+  push:
+    branches: [feature/audio-engine]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audio-engine-poc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-poc:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Set up CMake and Ninja
+        uses: lukka/get-cmake@latest
+      - name: Configure ONNX Runtime POC
+        run: cmake -S . -B build-engine -G Ninja -DCMAKE_BUILD_TYPE=Release -DSAMPLEFINDER_BUILD_PLUGIN=OFF -DSAMPLEFINDER_BUILD_ENGINE_POC=ON
+      - name: Build POC
+        run: cmake --build build-engine --config Release --parallel
+      - name: Download deterministic ONNX test model
+        shell: pwsh
+        run: Invoke-WebRequest -Uri "https://raw.githubusercontent.com/onnx/onnx/v1.17.0/onnx/backend/test/data/node/test_sigmoid/model.onnx" -OutFile "build-engine/sigmoid.onnx"
+      - name: Download CLAP HTSAT audio encoder
+        shell: pwsh
+        run: |
+          $modelUrl = "https://huggingface.co/icybawss/clap-htsat-unfused-audio-encoder-onnx/resolve/main/audio_model.onnx"
+          Invoke-WebRequest -Uri $modelUrl -OutFile "build-engine/audio_model.onnx"
+          if ((Get-Item "build-engine/audio_model.onnx").Length -lt 1000000) { throw "Downloaded CLAP model is unexpectedly small." }
+      - name: Generate deterministic WAV fixture
+        shell: pwsh
+        run: |
+          $path = "build-engine/test-tone.wav"
+          $sampleRate = 48000
+          $sampleCount = 96000
+          $stream = [System.IO.File]::Create($path)
+          $writer = [System.IO.BinaryWriter]::new($stream)
+          $writer.Write([System.Text.Encoding]::ASCII.GetBytes("RIFF"))
+          $writer.Write([int](36 + $sampleCount * 2))
+          $writer.Write([System.Text.Encoding]::ASCII.GetBytes("WAVE"))
+          $writer.Write([System.Text.Encoding]::ASCII.GetBytes("fmt "))
+          $writer.Write([int]16)
+          $writer.Write([short]1)
+          $writer.Write([short]1)
+          $writer.Write([int]$sampleRate)
+          $writer.Write([int]($sampleRate * 2))
+          $writer.Write([short]2)
+          $writer.Write([short]16)
+          $writer.Write([System.Text.Encoding]::ASCII.GetBytes("data"))
+          $writer.Write([int]($sampleCount * 2))
+          for ($i = 0; $i -lt $sampleCount; $i++) {
+            $t = $i / $sampleRate
+            $sample = 0.45 * [Math]::Sin(2 * [Math]::PI * 60 * $t) + 0.12 * [Math]::Sin(2 * [Math]::PI * 1200 * $t)
+            $value = [int16][Math]::Round([Math]::Max(-1, [Math]::Min(1, $sample)) * 32767)
+            $writer.Write($value)
+          }
+          $writer.Dispose()
+      - name: Set up Python for report analyzer tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test mixed benchmark report analyzer
+        run: python -m unittest discover -s Tools -p "test_*.py" -v
+      - name: Run sigmoid and CLAP encoder inference tests
+        shell: pwsh
+        run: |
+          ctest --test-dir build-engine --build-config Release --output-on-failure
+          .\build-engine\samplefinder_engine_poc.exe --clap-self-test .\build-engine\audio_model.onnx
+          .\build-engine\samplefinder_engine_poc.exe --clap-wav-self-test .\build-engine\audio_model.onnx .\build-engine\test-tone.wav
+          New-Item -ItemType Directory -Force -Path build-engine/candidates | Out-Null
+          Copy-Item build-engine/test-tone.wav build-engine/candidates/candidate-copy.wav
+          .\build-engine\samplefinder_engine_poc.exe --clap-search .\build-engine\audio_model.onnx .\build-engine\test-tone.wav .\build-engine\candidates 5 clap_similarity.csv
+          if ((Get-Content clap_similarity.csv).Count -lt 2) { throw "CLAP similarity CSV is empty." }
+          New-Item -ItemType Directory -Force -Path build-engine/benchmark/Kicks, build-engine/benchmark/Snares | Out-Null
+          Copy-Item build-engine/test-tone.wav build-engine/benchmark/Kicks/kick-a.wav
+          Copy-Item build-engine/test-tone.wav build-engine/benchmark/Kicks/kick-b.wav
+          Copy-Item build-engine/test-tone.wav build-engine/benchmark/Snares/snare-a.wav
+          Copy-Item build-engine/test-tone.wav build-engine/benchmark/Snares/snare-b.wav
+          .\build-engine\samplefinder_engine_poc.exe --clap-benchmark .\build-engine\audio_model.onnx .\build-engine\benchmark clap_benchmark.csv
+          if ((Get-Content clap_benchmark.csv).Count -lt 2) { throw "CLAP benchmark CSV is empty." }
+          New-Item -ItemType Directory -Force -Path build-engine/mixed-flat | Out-Null
+          Copy-Item build-engine/test-tone.wav build-engine/mixed-flat/audio-a.wav
+          Copy-Item build-engine/test-tone.wav build-engine/mixed-flat/audio-b.wav
+          Copy-Item build-engine/test-tone.wav build-engine/mixed-flat/audio-c.wav
+          .\build-engine\samplefinder_engine_poc.exe --clap-mixed-benchmark .\build-engine\audio_model.onnx .\build-engine\mixed-flat clap_mixed_benchmark.csv
+          if ((Get-Content clap_mixed_benchmark.csv).Count -lt 2) { throw "CLAP mixed benchmark CSV is empty." }
+      - name: Package POC
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path package | Out-Null
+          Copy-Item build-engine/samplefinder_engine_poc.exe package/
+          Copy-Item build-engine/onnxruntime.dll package/
+          Copy-Item build-engine/sigmoid.onnx package/
+          Copy-Item build-engine/audio_model.onnx package/
+          Copy-Item build-engine/test-tone.wav package/
+          Copy-Item Tools/analyze_mixed_benchmark.py package/
+          Compress-Archive -Path package/* -DestinationPath SampleFinder-AudioEngine-POC-Windows-x64.zip -Force
+      - name: Upload POC artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SampleFinder-AudioEngine-POC-Windows-x64
+          path: SampleFinder-AudioEngine-POC-Windows-x64.zip
+          retention-days: 14

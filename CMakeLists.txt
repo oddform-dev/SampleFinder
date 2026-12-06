@@ -45,3 +45,39 @@ if(SAMPLEFINDER_BUILD_PLUGIN)
     target_compile_definitions(SampleFinder PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
     target_link_libraries(SampleFinder PRIVATE samplefinder_sqlite juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
 endif()
+
+
+# Experimental local audio-engine proof of concept.
+option(SAMPLEFINDER_BUILD_ENGINE_POC "Build the ONNX Runtime audio-engine smoke test" OFF)
+if(SAMPLEFINDER_BUILD_ENGINE_POC)
+    include(FetchContent)
+    set(ONNXRUNTIME_VERSION "1.22.0" CACHE STRING "ONNX Runtime version for the audio-engine POC")
+    FetchContent_Declare(onnxruntime
+        URL https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/${ONNXRUNTIME_VERSION}
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    FetchContent_GetProperties(onnxruntime)
+    if(NOT onnxruntime_POPULATED)
+        FetchContent_Populate(onnxruntime)
+    endif()
+
+    find_path(ONNXRUNTIME_INCLUDE_DIR onnxruntime_cxx_api.h
+        PATHS "${onnxruntime_SOURCE_DIR}/build/native/include" NO_DEFAULT_PATH REQUIRED)
+    find_library(ONNXRUNTIME_LIBRARY onnxruntime
+        PATHS "${onnxruntime_SOURCE_DIR}/runtimes/win-x64/native" NO_DEFAULT_PATH REQUIRED)
+    find_file(ONNXRUNTIME_DLL onnxruntime.dll
+        PATHS "${onnxruntime_SOURCE_DIR}/runtimes/win-x64/native" NO_DEFAULT_PATH REQUIRED)
+
+    add_library(onnxruntime_imported SHARED IMPORTED GLOBAL)
+    set_target_properties(onnxruntime_imported PROPERTIES
+        IMPORTED_IMPLIB "${ONNXRUNTIME_LIBRARY}"
+        IMPORTED_LOCATION "${ONNXRUNTIME_DLL}"
+        INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_INCLUDE_DIR}")
+
+    add_executable(samplefinder_engine_poc Tools/AudioEnginePoc.cpp)
+    target_compile_features(samplefinder_engine_poc PRIVATE cxx_std_17)
+    target_link_libraries(samplefinder_engine_poc PRIVATE onnxruntime_imported)
+    add_custom_command(TARGET samplefinder_engine_poc POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:samplefinder_engine_poc>")
+    add_test(NAME audio_engine_inference COMMAND samplefinder_engine_poc --self-test "${CMAKE_BINARY_DIR}/sigmoid.onnx")
+endif()
