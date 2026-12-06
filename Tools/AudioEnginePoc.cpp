@@ -20,7 +20,7 @@ namespace
     {
         const int required = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8Path, -1, nullptr, 0);
         require(required > 0, "Could not convert the model path from UTF-8.");
-        std::wstring widePath(static_cast<size_t>(required), L'\\0');
+        std::wstring widePath(static_cast<size_t>(required), L'\0');
         const int converted = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
                                                    utf8Path, -1, widePath.data(), required);
         require(converted > 0, "Could not convert the model path from UTF-8.");
