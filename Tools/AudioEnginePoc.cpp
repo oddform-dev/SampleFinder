@@ -2,6 +2,8 @@
 #include "ClapAudioFrontend.h"
 
 #include <array>
+#include <cctype>
+#include <cstdlib>
 #include <cmath>
 #include <iostream>
 #include <filesystem>
@@ -336,7 +338,7 @@ int main(int argc, char** argv)
 
         if (argc > 3 && std::string(argv[1]) == "--clap-wav-self-test")
             runClapWavSelfTest(argv[2], argv[3]);
-        else if (argc > 5 && std::string(argv[1]) == "--clap-search")
+        else if (argc > 4 && std::string(argv[1]) == "--clap-search")
         {
             const int limit = argc > 5 ? std::max(1, std::atoi(argv[5])) : 50;
             const char* csvPath = argc > 6 ? argv[6] : "clap_similarity.csv";
