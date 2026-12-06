@@ -47,7 +47,8 @@ namespace
 
 LibraryManager::LibraryManager() : juce::Thread("SampleFinder library index")
 {
-    clapEngine = std::make_unique<ClapEngine>(ClapEngine::getBundledModelFile());
+    // CLAP runtime is temporarily disabled while isolating a host-load crash.
+    // The DSP index/search path remains fully available.
     databaseFile = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
                        .getChildFile("oddform-dev").getChildFile("SampleFinder")
                        .getChildFile("library.sqlite");
