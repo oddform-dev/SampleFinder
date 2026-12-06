@@ -78,6 +78,13 @@ jobs:
           Copy-Item build-engine/test-tone.wav build-engine/candidates/candidate-copy.wav
           .\build-engine\samplefinder_engine_poc.exe --clap-search .\build-engine\audio_model.onnx .\build-engine\test-tone.wav .\build-engine\candidates 5 clap_similarity.csv
           if ((Get-Content clap_similarity.csv).Count -lt 2) { throw "CLAP similarity CSV is empty." }
+          New-Item -ItemType Directory -Force -Path build-engine/benchmark/Kicks, build-engine/benchmark/Snares | Out-Null
+          Copy-Item build-engine/test-tone.wav build-engine/benchmark/Kicks/kick-a.wav
+          Copy-Item build-engine/test-tone.wav build-engine/benchmark/Kicks/kick-b.wav
+          Copy-Item build-engine/test-tone.wav build-engine/benchmark/Snares/snare-a.wav
+          Copy-Item build-engine/test-tone.wav build-engine/benchmark/Snares/snare-b.wav
+          .\build-engine\samplefinder_engine_poc.exe --clap-benchmark .\build-engine\audio_model.onnx .\build-engine\benchmark clap_benchmark.csv
+          if ((Get-Content clap_benchmark.csv).Count -lt 2) { throw "CLAP benchmark CSV is empty." }
       - name: Package POC
         shell: pwsh
         run: |
