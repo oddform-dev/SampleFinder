@@ -5,6 +5,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <windows.h>
+#include <vector>
 
 namespace
 {
@@ -14,15 +16,28 @@ namespace
             throw std::runtime_error(message);
     }
 
-    void runInferenceSelfTest(const ORTCHAR_T* modelPath)
+    std::wstring toWidePath(const char* utf8Path)
     {
+        const int required = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8Path, -1, nullptr, 0);
+        require(required > 0, "Could not convert the ONNX model path from UTF-8.");
+        std::wstring widePath(static_cast<size_t>(required), L'\\0');
+        const int converted = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                                   utf8Path, -1, widePath.data(), required);
+        require(converted > 0, "Could not convert the ONNX model path from UTF-8.");
+        widePath.resize(static_cast<size_t>(converted - 1));
+        return widePath;
+    }
+
+    void runInferenceSelfTest(const char* modelPathUtf8)
+    {
+        const auto modelPath = toWidePath(modelPathUtf8);
         Ort::Env environment(ORT_LOGGING_LEVEL_WARNING, "SampleFinderAudioEnginePOC");
         Ort::SessionOptions options;
         options.SetIntraOpNumThreads(1);
         options.SetInterOpNumThreads(1);
         options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_BASIC);
 
-        Ort::Session session(environment, modelPath, options);
+        Ort::Session session(environment, modelPath.c_str(), options);
         require(session.GetInputCount() == 1, "Expected exactly one model input.");
         require(session.GetOutputCount() == 1, "Expected exactly one model output.");
 
