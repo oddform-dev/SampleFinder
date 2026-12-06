@@ -336,6 +336,9 @@ namespace
         double precision5Sum = 0.0, precision10Sum = 0.0;
         int top1Correct = 0, evaluated = 0;
         std::map<std::string, std::pair<int, int>> categoryCounts;
+        std::map<std::string, std::map<std::string, int>> confusion;
+        struct CategoryMetrics { int queries = 0; int top1Hits = 0; double precision5 = 0.0; };
+        std::map<std::string, CategoryMetrics> categoryMetrics;
         for (const auto& item : items) ++categoryCounts[item.category].first;
 
         for (size_t q = 0; q < items.size(); ++q)
@@ -366,12 +369,19 @@ namespace
                         << csvEscape(candidate.category) << ',' << std::fixed << std::setprecision(7)
                         << ranked[r].first << ',' << (same ? 1 : 0) << "\n";
             }
+            const bool top1Same = !ranked.empty()
+                && items[ranked.front().second].category == items[q].category;
             precision5Sum += static_cast<double>(hits5) / k5;
             precision10Sum += static_cast<double>(hits10) / k10;
-            if (!ranked.empty() && items[ranked.front().second].category == items[q].category)
-                ++top1Correct;
+            if (top1Same) ++top1Correct;
             ++evaluated;
             ++categoryCounts[items[q].category].second;
+            auto& metrics = categoryMetrics[items[q].category];
+            ++metrics.queries;
+            if (top1Same) ++metrics.top1Hits;
+            metrics.precision5 += static_cast<double>(hits5) / k5;
+            if (!ranked.empty())
+                ++confusion[items[q].category][items[ranked.front().second].category];
         }
         csv.close();
         require(evaluated > 0, "No benchmark queries had another sample in the same category.");
@@ -384,11 +394,45 @@ namespace
                   << (100.0 * top1Correct / evaluated) << "%\n";
         std::cout << "Precision@5: " << (100.0 * precision5Sum / evaluated) << "%\n";
         std::cout << "Precision@10: " << (100.0 * precision10Sum / evaluated) << "%\n";
-        std::cout << "Per-category queries:\n";
+        std::cout << "Per-category metrics (queries / Top-1 / Precision@5):\\n";
+        for (const auto& entry : categoryMetrics)
+        {
+            const auto& m = entry.second;
+            if (m.queries > 0)
+                std::cout << "  " << entry.first << ": " << m.queries << " / "
+                          << std::fixed << std::setprecision(1)
+                          << (100.0 * m.top1Hits / m.queries) << "% / "
+                          << (100.0 * m.precision5 / m.queries) << "%\\n";
+        }
+
+        std::vector<std::string> categories;
         for (const auto& entry : categoryCounts)
-            if (entry.second.second > 0)
-                std::cout << "  " << entry.first << ": " << entry.second.second << "\n";
-        std::cout << "CSV report: " << csvPathUtf8 << "\n";
+            if (entry.second.first > 0) categories.push_back(entry.first);
+        const std::filesystem::path reportPath = std::filesystem::u8path(csvPathUtf8);
+        const auto matrixPath = reportPath.parent_path() / "clap_confusion_matrix.csv";
+        std::ofstream matrix(matrixPath, std::ios::binary);
+        require(matrix.good(), "Cannot create confusion matrix CSV.");
+        matrix << "actual\\predicted";
+        for (const auto& category : categories) matrix << ',' << csvEscape(category);
+        matrix << "\\n";
+        std::cout << "Top-1 confusion matrix (rows=actual, columns=predicted):\\n";
+        for (const auto& actual : categories)
+        {
+            matrix << csvEscape(actual);
+            std::cout << "  " << actual << ": ";
+            for (size_t j = 0; j < categories.size(); ++j)
+            {
+                const int count = confusion[actual][categories[j]];
+                matrix << ',' << count;
+                if (j) std::cout << " | ";
+                std::cout << categories[j] << '=' << count;
+            }
+            matrix << "\\n";
+            std::cout << "\\n";
+        }
+        matrix.close();
+        std::cout << "Detailed CSV report: " << csvPathUtf8 << "\\n";
+        std::cout << "Confusion matrix CSV: " << matrixPath.u8string() << "\\n";
         std::cout << "NOTE: folder names are used as ground-truth labels; this measures category retrieval, not subjective sound similarity.\n";
         std::cout << "CLAP BENCHMARK: PASS\n";
     }
