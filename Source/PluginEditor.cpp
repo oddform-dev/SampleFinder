@@ -150,6 +150,7 @@ void SampleFinderAudioProcessorEditor::timerCallback()
     else if (searchWasRunning)
     {
         searchWasRunning = false;
+        searchFinished = true;
         searchProgressBar.setVisible(false);
         refreshResults();
         if (searchError.isNotEmpty())
@@ -163,7 +164,7 @@ void SampleFinderAudioProcessorEditor::timerCallback()
 void SampleFinderAudioProcessorEditor::refreshLibraryStatus()
 {
     const auto snapshot = getProcessor().getLibraryManager().getSnapshot();
-    if (!searchWasRunning && !isThreadRunning())
+    if (!searchWasRunning && !isThreadRunning() && !searchFinished)
         status.setText(snapshot.status, juce::dontSendNotification);
 
     juce::String rootsText;
@@ -207,6 +208,7 @@ void SampleFinderAudioProcessorEditor::runSearch()
     searchError.clear();
     searchResults.clear();
     searchWasRunning = true;
+    searchFinished = false;
     searchProgressBar.setVisible(true);
     searchButton.setEnabled(false);
     refreshResults();
