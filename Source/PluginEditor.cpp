@@ -91,6 +91,7 @@ SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderA
     {
         auto button = std::make_unique<juce::TextButton>("");
         button->setEnabled(false);
+        button->setVisible(false);
         button->onClick = [this, i] { playResult(i); };
         resultsContent.addAndMakeVisible(*button);
         resultButtons.push_back(std::move(button));
@@ -241,11 +242,13 @@ void SampleFinderAudioProcessorEditor::refreshResults()
             resultButtons[(size_t)i]->setButtonText("PLAY  |  " + result.filename + "     "
                 + juce::String(result.score, 1) + "%     " + result.category);
             resultButtons[(size_t)i]->setEnabled(true);
+            resultButtons[(size_t)i]->setVisible(true);
         }
         else
         {
             resultButtons[(size_t)i]->setButtonText("");
             resultButtons[(size_t)i]->setEnabled(false);
+            resultButtons[(size_t)i]->setVisible(false);
         }
     }
 
