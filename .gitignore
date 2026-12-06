@@ -16,7 +16,13 @@ CMakeCache.txt
 *.db
 *.db-wal
 *.db-shm
+*.onnx
+*.log
+*.binlog
+.env
+.env.*
 /local-data/
 /test-audio/
+/artifacts/
 .DS_Store
 Thumbs.db
