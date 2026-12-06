@@ -66,6 +66,12 @@ if(SAMPLEFINDER_BUILD_PLUGIN)
     target_sources(SampleFinder PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/LibraryManager.cpp Source/AudioClassifier.cpp Source/ClapEngine.cpp)
     target_compile_features(SampleFinder PRIVATE cxx_std_17)
     target_compile_definitions(SampleFinder PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+    if(MSVC)
+        # Load ONNX Runtime from the VST3 bundle explicitly. FL Studio does not
+        # guarantee that a plugin bundle directory is in the process DLL search path.
+        target_link_options(SampleFinder PRIVATE "/DELAYLOAD:onnxruntime.dll")
+        target_link_libraries(SampleFinder PRIVATE delayimp)
+    endif()
     target_link_libraries(SampleFinder PRIVATE samplefinder_sqlite onnxruntime_imported juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
     add_custom_command(TARGET SampleFinder_VST3 POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:SampleFinder_VST3>"
