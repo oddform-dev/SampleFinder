@@ -5,8 +5,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
-#include <windows.h>
 #include <vector>
+#include <windows.h>
 
 namespace
 {
@@ -19,75 +19,115 @@ namespace
     std::wstring toWidePath(const char* utf8Path)
     {
         const int required = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8Path, -1, nullptr, 0);
-        require(required > 0, "Could not convert the ONNX model path from UTF-8.");
+        require(required > 0, "Could not convert the model path from UTF-8.");
         std::wstring widePath(static_cast<size_t>(required), L'\\0');
         const int converted = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
                                                    utf8Path, -1, widePath.data(), required);
-        require(converted > 0, "Could not convert the ONNX model path from UTF-8.");
+        require(converted > 0, "Could not convert the model path from UTF-8.");
         widePath.resize(static_cast<size_t>(converted - 1));
         return widePath;
     }
 
-    void runInferenceSelfTest(const char* modelPathUtf8)
+    Ort::Env makeEnvironment()
     {
-        const auto modelPath = toWidePath(modelPathUtf8);
-        Ort::Env environment(ORT_LOGGING_LEVEL_WARNING, "SampleFinderAudioEnginePOC");
+        return Ort::Env(ORT_LOGGING_LEVEL_WARNING, "SampleFinderAudioEnginePOC");
+    }
+
+    void runSigmoidSelfTest(const char* modelPathUtf8)
+    {
+        auto environment = makeEnvironment();
         Ort::SessionOptions options;
         options.SetIntraOpNumThreads(1);
         options.SetInterOpNumThreads(1);
         options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_BASIC);
-
+        const auto modelPath = toWidePath(modelPathUtf8);
         Ort::Session session(environment, modelPath.c_str(), options);
-        require(session.GetInputCount() == 1, "Expected exactly one model input.");
-        require(session.GetOutputCount() == 1, "Expected exactly one model output.");
+        require(session.GetInputCount() == 1 && session.GetOutputCount() == 1,
+                "Expected one model input and one output.");
 
         Ort::AllocatorWithDefaultOptions allocator;
         auto inputName = session.GetInputNameAllocated(0, allocator);
         auto outputName = session.GetOutputNameAllocated(0, allocator);
-        require(inputName && outputName, "Could not read model input/output names.");
-
-        // The test model is sigmoid(x), with a fixed [3, 4, 5] float tensor.
         constexpr std::array<int64_t, 3> shape{3, 4, 5};
         std::array<float, 60> input{};
         input[0] = 0.0f;
         input[1] = 1.0f;
+        auto memoryInfo = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        auto inputTensor = Ort::Value::CreateTensor<float>(memoryInfo, input.data(), input.size(), shape.data(), shape.size());
+        const char* inputNames[] = { inputName.get() };
+        const char* outputNames[] = { outputName.get() };
+        auto outputs = session.Run(Ort::RunOptions{nullptr}, inputNames, &inputTensor, 1, outputNames, 1);
+        const float* values = outputs[0].GetTensorData<float>();
+        require(std::fabs(values[0] - 0.5f) < 1.0e-5f, "Unexpected sigmoid(0) result.");
+        require(std::fabs(values[1] - 0.7310586f) < 1.0e-5f, "Unexpected sigmoid(1) result.");
+        std::cout << "Sigmoid inference: PASS (" << values[0] << ", " << values[1] << ")\\n";
+    }
+
+    void runClapEncoderSelfTest(const char* modelPathUtf8)
+    {
+        auto environment = makeEnvironment();
+        Ort::SessionOptions options;
+        options.SetIntraOpNumThreads(2);
+        options.SetInterOpNumThreads(1);
+        options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+        const auto modelPath = toWidePath(modelPathUtf8);
+
+        std::cout << "Loading CLAP HTSAT audio encoder (this may take a moment)...\\n";
+        Ort::Session session(environment, modelPath.c_str(), options);
+        require(session.GetInputCount() == 1, "CLAP encoder must expose exactly one input.");
+        require(session.GetOutputCount() >= 1, "CLAP encoder exposes no outputs.");
+
+        Ort::AllocatorWithDefaultOptions allocator;
+        auto inputName = session.GetInputNameAllocated(0, allocator);
+        auto outputName = session.GetOutputNameAllocated(0, allocator);
+        require(inputName && outputName, "Could not read CLAP input/output names.");
+
+        // The published encoder expects precomputed log-mel features:
+        // [batch, channel, frames, mel_bins] = [1, 1, 1001, 64].
+        constexpr std::array<int64_t, 4> shape{1, 1, 1001, 64};
+        std::vector<float> features(static_cast<size_t>(1001 * 64));
+        for (size_t i = 0; i < features.size(); ++i)
+        {
+            const float phase = static_cast<float>(i % 257) / 257.0f;
+            features[i] = -4.0f + 0.15f * std::sin(phase * 6.28318530718f);
+        }
 
         auto memoryInfo = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
         auto inputTensor = Ort::Value::CreateTensor<float>(
-            memoryInfo, input.data(), input.size(), shape.data(), shape.size());
+            memoryInfo, features.data(), features.size(), shape.data(), shape.size());
 
-        const std::array<const char*, 1> inputNames{inputName.get()};
-        const std::array<const char*, 1> outputNames{outputName.get()};
-        auto outputs = session.Run(
-            Ort::RunOptions{nullptr},
-            inputNames.data(), &inputTensor, inputNames.size(),
-            outputNames.data(), outputNames.size());
-
-        require(outputs.size() == 1 && outputs[0].IsTensor(),
-                "Inference did not return one tensor.");
+        const char* inputNames[] = { inputName.get() };
+        const char* outputNames[] = { outputName.get() };
+        std::cout << "Running CLAP encoder inference...\\n";
+        auto outputs = session.Run(Ort::RunOptions{nullptr}, inputNames, &inputTensor, 1, outputNames, 1);
+        require(!outputs.empty() && outputs[0].IsTensor(), "CLAP encoder returned no tensor.");
 
         const auto outputInfo = outputs[0].GetTensorTypeAndShapeInfo();
-        require(outputInfo.GetElementCount() == input.size(),
-                "Unexpected inference output tensor size.");
+        const auto elementCount = outputInfo.GetElementCount();
+        require(elementCount == 512, "Expected a 512-dimensional CLAP embedding, got "
+                                     + std::to_string(elementCount) + " values.");
 
-        const float* values = outputs[0].GetTensorData<float>();
-        require(values != nullptr, "Inference returned a null output buffer.");
-        require(std::fabs(values[0] - 0.5f) < 1.0e-5f,
-                "Unexpected sigmoid(0) result.");
-        require(std::fabs(values[1] - 0.7310586f) < 1.0e-5f,
-                "Unexpected sigmoid(1) result.");
+        const float* embedding = outputs[0].GetTensorData<float>();
+        require(embedding != nullptr, "CLAP encoder returned a null embedding.");
+        double squaredNorm = 0.0;
+        for (size_t i = 0; i < elementCount; ++i)
+        {
+            require(std::isfinite(embedding[i]), "CLAP embedding contains NaN or infinity.");
+            squaredNorm += static_cast<double>(embedding[i]) * embedding[i];
+        }
+        const double norm = std::sqrt(squaredNorm);
+        require(norm > 1.0e-8, "CLAP encoder returned an all-zero embedding.");
 
-        std::cout << "Model: sigmoid.onnx\n";
-        std::cout << "Input: " << inputName.get() << " [3, 4, 5] float32\n";
-        std::cout << "Output: " << outputName.get() << " [3, 4, 5] float32\n";
-        std::cout << "Inference: PASS (sigmoid(0)=" << values[0]
-                  << ", sigmoid(1)=" << values[1] << ")\n";
+        std::cout << "Model: LAION CLAP HTSAT audio encoder\\n";
+        std::cout << "Input: " << inputName.get() << " [1, 1, 1001, 64] float32\\n";
+        std::cout << "Output: " << outputName.get() << " (" << elementCount << " values)\\n";
+        std::cout << "Embedding L2 norm: " << norm << "\\n";
+        std::cout << "CLAP ENCODER SELF-TEST: PASS\\n";
     }
 }
 
 int main(int argc, char** argv)
 {
-    const bool selfTest = argc > 1 && std::string(argv[1]) == "--self-test";
     try
     {
         const OrtApiBase* apiBase = OrtGetApiBase();
@@ -95,26 +135,21 @@ int main(int argc, char** argv)
         require(version != nullptr && std::string(version).size() > 0,
                 "ONNX Runtime returned an empty version string.");
 
-        std::cout << "SampleFinder Audio Engine POC\n";
-        std::cout << "ONNX Runtime: " << version << "\n";
-        std::cout << "Execution provider: CPU (default)\n";
+        std::cout << "SampleFinder Audio Engine POC\\n";
+        std::cout << "ONNX Runtime: " << version << "\\n";
+        std::cout << "Execution provider: CPU (default)\\n";
 
-        if (selfTest)
-        {
-            require(argc >= 3, "Usage: samplefinder_engine_poc.exe --self-test <model.onnx>");
-            runInferenceSelfTest(argv[2]);
-            std::cout << "SELF-TEST: PASS\n";
-        }
+        if (argc > 2 && std::string(argv[1]) == "--clap-self-test")
+            runClapEncoderSelfTest(argv[2]);
+        else if (argc > 2 && std::string(argv[1]) == "--self-test")
+            runSigmoidSelfTest(argv[2]);
         else
-        {
-            std::cout << "Runtime initialized. Run with --self-test <model.onnx> to execute inference.\n";
-        }
-
+            std::cout << "Usage: samplefinder_engine_poc.exe --clap-self-test <audio_encoder.onnx>\\n";
         return 0;
     }
     catch (const std::exception& exception)
     {
-        std::cerr << "Audio engine test failed: " << exception.what() << "\n";
+        std::cerr << "Audio engine test failed: " << exception.what() << "\\n";
         return 1;
     }
 }
