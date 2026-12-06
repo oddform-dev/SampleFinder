@@ -1,5 +1,6 @@
 #include <onnxruntime_cxx_api.h>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 
 int main(int argc, char** argv)
@@ -13,7 +14,8 @@ int main(int argc, char** argv)
         options.SetInterOpNumThreads(1);
         options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_BASIC);
 
-        const char* version = Ort::GetApi().GetVersionString();
+        const OrtApiBase* apiBase = OrtGetApiBase();
+        const char* version = apiBase != nullptr ? apiBase->GetVersionString() : nullptr;
         if (version == nullptr || std::string(version).empty())
             throw std::runtime_error("ONNX Runtime returned an empty version string.");
 
