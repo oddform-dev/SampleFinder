@@ -4,6 +4,9 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <complex>
+#include <filesystem>
+#include <iterator>
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
@@ -41,7 +44,7 @@ namespace clap_frontend
 
     inline WavData readWav(const std::string& path)
     {
-        std::ifstream in(path, std::ios::binary);
+        std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
         check(in.good(), "Cannot open WAV file: " + path);
         std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), {});
         check(bytes.size() >= 44 && std::memcmp(bytes.data(), "RIFF", 4) == 0 &&
