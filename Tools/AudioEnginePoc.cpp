@@ -637,8 +637,12 @@ int main(int argc, char** argv)
 
         if (argc > 3 && std::string(argv[1]) == "--clap-wav-self-test")
             runClapWavSelfTest(argv[2], argv[3]);
-        else if (argc > 3 && std::string(argv[1]) == "--clap-benchmark")
+        else if (argc > 3 && (std::string(argv[1]) == "--clap-benchmark" || std::string(argv[1]) == "--clap-benchmark-silence"))
+        {
+            clap_frontend::repeatPadShortClips = std::string(argv[1]) != "--clap-benchmark-silence";
+            std::cout << "Short-clip padding: " << (clap_frontend::repeatPadShortClips ? "repeat" : "silence") << "\\n";
             runClapBenchmark(argv[2], argv[3], argc > 4 ? argv[4] : "clap_benchmark.csv");
+        }
         else if (argc > 3 && std::string(argv[1]) == "--clap-mixed-benchmark")
             runClapMixedBenchmark(argv[2], argv[3], argc > 4 ? argv[4] : "clap_mixed_benchmark.csv");
         else if (argc > 4 && std::string(argv[1]) == "--clap-search")
