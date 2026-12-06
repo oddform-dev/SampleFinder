@@ -34,8 +34,17 @@ jobs:
       - name: Download deterministic ONNX test model
         shell: pwsh
         run: Invoke-WebRequest -Uri "https://raw.githubusercontent.com/onnx/onnx/v1.17.0/onnx/backend/test/data/node/test_sigmoid/model.onnx" -OutFile "build-engine/sigmoid.onnx"
-      - name: Run real ONNX inference test
-        run: ctest --test-dir build-engine --build-config Release --output-on-failure
+      - name: Download CLAP HTSAT audio encoder
+        shell: pwsh
+        run: |
+          $modelUrl = "https://huggingface.co/icybawss/clap-htsat-unfused-audio-encoder-onnx/resolve/main/audio_encoder.onnx"
+          Invoke-WebRequest -Uri $modelUrl -OutFile "build-engine/audio_encoder.onnx"
+          if ((Get-Item "build-engine/audio_encoder.onnx").Length -lt 1000000) { throw "Downloaded CLAP model is unexpectedly small." }
+      - name: Run sigmoid and CLAP encoder inference tests
+        shell: pwsh
+        run: |
+          ctest --test-dir build-engine --build-config Release --output-on-failure
+          .\build-engine\samplefinder_engine_poc.exe --clap-self-test .\build-engine\audio_encoder.onnx
       - name: Package POC
         shell: pwsh
         run: |
@@ -43,6 +52,7 @@ jobs:
           Copy-Item build-engine/samplefinder_engine_poc.exe package/
           Copy-Item build-engine/onnxruntime.dll package/
           Copy-Item build-engine/sigmoid.onnx package/
+          Copy-Item build-engine/audio_encoder.onnx package/
           Compress-Archive -Path package/* -DestinationPath SampleFinder-AudioEngine-POC-Windows-x64.zip -Force
       - name: Upload POC artifact
         uses: actions/upload-artifact@v4
