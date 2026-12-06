@@ -12,7 +12,7 @@ public:
 
     static juce::File getBundledModelFile();
     static juce::File getBundledRuntimeFile();
-    explicit ClapEngine(const juce::File& modelFile, bool initializeSession = false);
+    explicit ClapEngine(const juce::File& modelFile, bool initializeEnvironment = false);
     ~ClapEngine() = default;
 
     bool isRuntimeReady() const noexcept { return environment != nullptr; }
