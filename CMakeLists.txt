@@ -20,6 +20,29 @@ if(SAMPLEFINDER_BUILD_PLUGIN)
         FetchContent_Populate(sqlite_amalgamation)
     endif()
 
+    # ONNX Runtime powers the integrated CLAP audio encoder.
+    set(ONNXRUNTIME_VERSION "1.22.0" CACHE STRING "ONNX Runtime version")
+    FetchContent_Declare(onnxruntime
+        URL https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/${ONNXRUNTIME_VERSION}
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    FetchContent_GetProperties(onnxruntime)
+    if(NOT onnxruntime_POPULATED)
+        FetchContent_Populate(onnxruntime)
+    endif()
+
+    find_path(ONNXRUNTIME_INCLUDE_DIR onnxruntime_cxx_api.h
+        PATHS "${onnxruntime_SOURCE_DIR}/build/native/include" NO_DEFAULT_PATH REQUIRED)
+    find_library(ONNXRUNTIME_LIBRARY onnxruntime
+        PATHS "${onnxruntime_SOURCE_DIR}/runtimes/win-x64/native" NO_DEFAULT_PATH REQUIRED)
+    find_file(ONNXRUNTIME_DLL onnxruntime.dll
+        PATHS "${onnxruntime_SOURCE_DIR}/runtimes/win-x64/native" NO_DEFAULT_PATH REQUIRED)
+
+    add_library(onnxruntime_imported SHARED IMPORTED GLOBAL)
+    set_target_properties(onnxruntime_imported PROPERTIES
+        IMPORTED_IMPLIB "${ONNXRUNTIME_LIBRARY}"
+        IMPORTED_LOCATION "${ONNXRUNTIME_DLL}"
+        INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_INCLUDE_DIR}")
+
     add_library(samplefinder_sqlite STATIC ${sqlite_amalgamation_SOURCE_DIR}/sqlite3.c)
     target_include_directories(samplefinder_sqlite PUBLIC ${sqlite_amalgamation_SOURCE_DIR})
     target_compile_definitions(samplefinder_sqlite PRIVATE SQLITE_THREADSAFE=1 SQLITE_OMIT_LOAD_EXTENSION=1)
@@ -40,10 +63,13 @@ if(SAMPLEFINDER_BUILD_PLUGIN)
         COPY_PLUGIN_AFTER_BUILD FALSE)
 
     juce_generate_juce_header(SampleFinder)
-    target_sources(SampleFinder PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/LibraryManager.cpp Source/AudioClassifier.cpp)
+    target_sources(SampleFinder PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/LibraryManager.cpp Source/AudioClassifier.cpp Source/ClapEngine.cpp)
     target_compile_features(SampleFinder PRIVATE cxx_std_17)
     target_compile_definitions(SampleFinder PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
-    target_link_libraries(SampleFinder PRIVATE samplefinder_sqlite juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
+    target_link_libraries(SampleFinder PRIVATE samplefinder_sqlite onnxruntime_imported juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
+    add_custom_command(TARGET SampleFinder_VST3 POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:SampleFinder_VST3>")
+
 endif()
 
 
