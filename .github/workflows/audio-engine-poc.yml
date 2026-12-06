@@ -40,6 +40,34 @@ jobs:
           $modelUrl = "https://huggingface.co/icybawss/clap-htsat-unfused-audio-encoder-onnx/resolve/main/audio_model.onnx"
           Invoke-WebRequest -Uri $modelUrl -OutFile "build-engine/audio_model.onnx"
           if ((Get-Item "build-engine/audio_model.onnx").Length -lt 1000000) { throw "Downloaded CLAP model is unexpectedly small." }
+      - name: Generate deterministic WAV fixture
+        shell: pwsh
+        run: |
+          $path = "build-engine/test-tone.wav"
+          $sampleRate = 48000
+          $sampleCount = 96000
+          $stream = [System.IO.File]::Create($path)
+          $writer = [System.IO.BinaryWriter]::new($stream)
+          $writer.Write([System.Text.Encoding]::ASCII.GetBytes("RIFF"))
+          $writer.Write([int](36 + $sampleCount * 2))
+          $writer.Write([System.Text.Encoding]::ASCII.GetBytes("WAVE"))
+          $writer.Write([System.Text.Encoding]::ASCII.GetBytes("fmt "))
+          $writer.Write([int]16)
+          $writer.Write([short]1)
+          $writer.Write([short]1)
+          $writer.Write([int]$sampleRate)
+          $writer.Write([int]($sampleRate * 2))
+          $writer.Write([short]2)
+          $writer.Write([short]16)
+          $writer.Write([System.Text.Encoding]::ASCII.GetBytes("data"))
+          $writer.Write([int]($sampleCount * 2))
+          for ($i = 0; $i -lt $sampleCount; $i++) {
+            $t = $i / $sampleRate
+            $sample = 0.45 * [Math]::Sin(2 * [Math]::PI * 60 * $t) + 0.12 * [Math]::Sin(2 * [Math]::PI * 1200 * $t)
+            $value = [int16][Math]::Round([Math]::Max(-1, [Math]::Min(1, $sample)) * 32767)
+            $writer.Write($value)
+          }
+          $writer.Dispose()
       - name: Run sigmoid and CLAP encoder inference tests
         shell: pwsh
         run: |
