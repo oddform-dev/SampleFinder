@@ -68,7 +68,10 @@ if(SAMPLEFINDER_BUILD_PLUGIN)
     target_compile_definitions(SampleFinder PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
     target_link_libraries(SampleFinder PRIVATE samplefinder_sqlite onnxruntime_imported juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
     add_custom_command(TARGET SampleFinder_VST3 POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:SampleFinder_VST3>")
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:SampleFinder_VST3>"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:SampleFinder_VST3>/../Resources/clap"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_BINARY_DIR}/clap/audio_model.onnx" "$<TARGET_FILE_DIR:SampleFinder_VST3>/../Resources/clap/audio_model.onnx"
+        VERBATIM)
 
 endif()
 
