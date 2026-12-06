@@ -73,6 +73,7 @@ jobs:
         run: |
           ctest --test-dir build-engine --build-config Release --output-on-failure
           .\build-engine\samplefinder_engine_poc.exe --clap-self-test .\build-engine\audio_model.onnx
+          .\build-engine\samplefinder_engine_poc.exe --clap-wav-self-test .\build-engine\audio_model.onnx .\build-engine\test-tone.wav
       - name: Package POC
         shell: pwsh
         run: |
