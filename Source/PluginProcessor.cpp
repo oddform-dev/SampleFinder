@@ -3,10 +3,11 @@
 
 SampleFinderAudioProcessor::SampleFinderAudioProcessor()
     : AudioProcessor(BusesProperties().withInput("Input", juce::AudioChannelSet::stereo(), true).withOutput("Output", juce::AudioChannelSet::stereo(), true)),
-      juce::Thread("SampleFinder search")
+      juce::Thread("SampleFinder search"), previewLoaderThread(*this)
 {
     previewFormats.registerBasicFormats();
     previewReadThread.startThread();
+    previewLoaderThread.startThread();
 }
 
 SampleFinderAudioProcessor::~SampleFinderAudioProcessor()
@@ -14,6 +15,8 @@ SampleFinderAudioProcessor::~SampleFinderAudioProcessor()
     signalThreadShouldExit();
     if (!stopThread(10000))
         stopThread(-1);
+    previewRequestEvent.signal();
+    previewLoaderThread.stopThread(5000);
     previewTransport.stop();
     previewTransport.setSource(nullptr);
     previewReadThread.stopThread(2000);
@@ -48,27 +51,82 @@ void SampleFinderAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
 
 bool SampleFinderAudioProcessor::loadPreviewFile(const juce::File& file)
 {
-    std::unique_ptr<juce::AudioFormatReader> reader(previewFormats.createReaderFor(file));
-    if (reader == nullptr)
+    if (!file.existsAsFile())
         return false;
 
-    previewTransport.stop();
-    previewTransport.setSource(nullptr);
-    previewReaderSource.reset();
-    const auto sourceSampleRate = reader->sampleRate;
-    previewReaderSource = std::make_unique<juce::AudioFormatReaderSource>(reader.release(), true);
-    // Read-ahead on a background thread: the audio callback never touches the disk.
-    previewTransport.setSource(previewReaderSource.get(), 32768, &previewReadThread, sourceSampleRate);
-    previewTransport.setPosition(0.0);
-    previewTransport.start();
+    // Coalesce rapid clicks: only the newest requested sample is loaded.
+    {
+        const juce::ScopedLock guard(previewRequestLock);
+        pendingPreviewFile = file;
+        previewRequestPending = true;
+    }
+    previewRequestEvent.signal();
     return true;
 }
 
 void SampleFinderAudioProcessor::stopPreview()
 {
-    previewTransport.stop();
-    previewTransport.setPosition(0.0);
+    {
+        const juce::ScopedLock guard(previewRequestLock);
+        pendingPreviewFile = juce::File();
+        previewRequestPending = true;
+    }
+    previewLoaderThread.notify();
 }
+
+void SampleFinderAudioProcessor::PreviewLoaderThread::run() { owner.runPreviewLoader(); }
+
+void SampleFinderAudioProcessor::runPreviewLoader()
+{
+    while (!previewLoaderThread.threadShouldExit())
+    {
+        previewRequestEvent.wait(-1);
+        if (previewLoaderThread.threadShouldExit())
+            break;
+
+        juce::File requestedFile;
+        {
+            const juce::ScopedLock guard(previewRequestLock);
+            if (!previewRequestPending)
+                continue;
+            requestedFile = pendingPreviewFile;
+            previewRequestPending = false;
+        }
+
+        if (requestedFile == juce::File())
+        {
+            previewTransport.stop();
+            previewTransport.setSource(nullptr);
+            previewReaderSource.reset();
+            continue;
+        }
+
+        std::unique_ptr<juce::AudioFormatReader> reader(previewFormats.createReaderFor(requestedFile));
+        if (reader == nullptr)
+            continue;
+
+        // A newer click may have arrived while the file was being opened.
+        {
+            const juce::ScopedLock guard(previewRequestLock);
+            if (previewRequestPending)
+                continue;
+        }
+
+        const auto sourceSampleRate = reader->sampleRate;
+        auto newSource = std::make_unique<juce::AudioFormatReaderSource>(reader.release(), true);
+
+        // Detach before destroying the old reader source. AudioTransportSource
+        // synchronises source replacement with its audio callback.
+        previewTransport.stop();
+        previewTransport.setSource(nullptr);
+        previewReaderSource.reset();
+        previewReaderSource = std::move(newSource);
+        previewTransport.setSource(previewReaderSource.get(), 32768, &previewReadThread, sourceSampleRate);
+        previewTransport.setPosition(0.0);
+        previewTransport.start();
+    }
+}
+
 void SampleFinderAudioProcessor::setSearchReference(const juce::File& file)
 {
     if (!file.existsAsFile()) return;
