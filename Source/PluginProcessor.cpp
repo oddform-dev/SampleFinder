@@ -85,7 +85,7 @@ bool SampleFinderAudioProcessor::startSearch(bool similarVibe, int limit)
 {
     {
         const juce::ScopedLock guard(searchLock);
-        if (searchRunning || !searchReference.existsAsFile()) return false;
+        if (searchRunning || isThreadRunning() || !searchReference.existsAsFile()) return false;
         searchSimilarVibe = similarVibe;
         searchLimit = juce::jmax(1, limit);
         searchResults.clear();
