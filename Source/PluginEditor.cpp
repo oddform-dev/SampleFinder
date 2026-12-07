@@ -97,6 +97,9 @@ SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderA
         resultButtons.push_back(std::move(button));
     }
 
+    // setSize() runs before result buttons exist; lay them out now that they have been created.
+    resized();
+
     const auto initialSearch = getProcessor().getSearchSnapshot();
     displayedSearchRevision = initialSearch.revision;
     if (initialSearch.referenceFile.existsAsFile())
