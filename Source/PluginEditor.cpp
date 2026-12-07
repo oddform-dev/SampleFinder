@@ -17,7 +17,7 @@ namespace
         button.setColour(juce::TextButton::buttonOnColourId, accent);
         button.setColour(juce::TextButton::textColourOffId, highlighted ? bg : text);
         button.setColour(juce::TextButton::textColourOnId, bg);
-        button.setColour(juce::TextButton::buttonColourId, panel2);
+        button.setColour(juce::TextButton::buttonColourId, highlighted ? accent : panel2);
     }
 }
 
@@ -451,10 +451,11 @@ void SampleFinderAudioProcessorEditor::resized()
     auto referenceHeader = main.removeFromTop(28);
     referenceLabel.setBounds(referenceHeader);
     main.removeFromTop(8);
-    auto referenceArea = main.removeFromTop(112);
+    auto referenceArea = main.removeFromTop(124);
     auto transport = referenceArea.removeFromLeft(108);
-    referencePlayButton.setBounds(transport.removeFromTop(42).reduced(0, 2));
-    stopButton.setBounds(transport.removeFromTop(36).reduced(0, 2));
+    referencePlayButton.setBounds(transport.removeFromTop(34).reduced(0, 1));
+    stopButton.setBounds(transport.removeFromTop(30).reduced(0, 1));
+    loadReferenceButton.setBounds(transport.removeFromTop(30).reduced(0, 1));
     referenceArea.removeFromLeft(10);
     referenceWaveform.setBounds(referenceArea);
     main.removeFromTop(12);
