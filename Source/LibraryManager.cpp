@@ -237,7 +237,7 @@ juce::File LibraryManager::getDatabaseFile() const
 
 juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
     const juce::File& referenceFile, bool similarVibe, int limit,
-    std::function<void(int, int)> progress, juce::String& error) const
+    std::function<void(int, int)> progress, juce::String& error, std::function<bool()> shouldCancel) const
 {
     juce::Array<SearchResult> results;
     error.clear();
@@ -329,8 +329,15 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
     const auto referencePath = referenceFile.getFullPathName();
     int processed = 0;
     int stepResult = SQLITE_OK;
+    bool cancelled = false;
     while ((stepResult = sqlite3_step(statement)) == SQLITE_ROW)
     {
+        if (shouldCancel && shouldCancel())
+        {
+            cancelled = true;
+            break;
+        }
+
         auto str = [statement](int col)
         {
             const auto* v = reinterpret_cast<const char*>(sqlite3_column_text(statement, col));
@@ -395,7 +402,9 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
         candidates.push_back(std::move(candidate));
         if (progress && (processed % 256) == 0) progress(processed, total);
     }
-    if (stepResult != SQLITE_DONE)
+    if (cancelled)
+        error = "Search cancelled.";
+    else if (stepResult != SQLITE_DONE)
         error = "Search query failed after " + juce::String(processed) + " records: " + sqliteError(db, "SQLite");
     sqlite3_finalize(statement);
     sqlite3_close(db);
