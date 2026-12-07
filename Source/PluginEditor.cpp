@@ -89,7 +89,7 @@ SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderA
 
     for (int i = 0; i < maxResults; ++i)
     {
-        auto button = std::make_unique<juce::TextButton>("");
+        auto button = std::make_unique<SampleResultButton>();
         button->setEnabled(false);
         button->setVisible(false);
         button->onClick = [this, i] { playResult(i); };
@@ -245,7 +245,8 @@ void SampleFinderAudioProcessorEditor::refreshResults()
         if (i < displayedResults.size())
         {
             const auto& result = displayedResults.getReference(i);
-            resultButtons[(size_t)i]->setButtonText("PLAY  |  " + result.filename + "     "
+            resultButtons[(size_t)i]->setSamplePath(result.path);
+            resultButtons[(size_t)i]->setButtonText("PLAY / DRAG  |  " + result.filename + "     "
                 + juce::String(result.score, 1) + "%     " + result.category);
             resultButtons[(size_t)i]->setEnabled(true);
             resultButtons[(size_t)i]->setVisible(true);
