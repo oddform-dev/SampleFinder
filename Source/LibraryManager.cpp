@@ -176,6 +176,51 @@ void LibraryManager::loadSavedRoots()
             saveRoots();
     }
 
+    // Ensure the spectral columns exist before the first search. Previously this
+    // migration ran only inside run() (the scan thread), while searchSimilar()
+    // could be called immediately after opening the plugin against the old DB.
+    if (databaseFile.existsAsFile())
+    {
+        sqlite3* db = nullptr;
+        if (sqlite3_open_v2(databaseFile.getFullPathName().toRawUTF8(), &db,
+                            SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nullptr) == SQLITE_OK)
+        {
+            auto hasColumn = [db](const char* columnName)
+            {
+                sqlite3_stmt* statement = nullptr;
+                bool found = false;
+                if (sqlite3_prepare_v2(db, "PRAGMA table_info(samples);", -1, &statement, nullptr) == SQLITE_OK)
+                {
+                    while (sqlite3_step(statement) == SQLITE_ROW)
+                    {
+                        const auto* name = reinterpret_cast<const char*>(sqlite3_column_text(statement, 1));
+                        if (name != nullptr && juce::String::fromUTF8(name) == columnName)
+                        {
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+                if (statement != nullptr)
+                    sqlite3_finalize(statement);
+                return found;
+            };
+
+            juce::String migrationError;
+            bool migrationOk = true;
+            if (!hasColumn("feature_centroid"))
+                migrationOk = execute(db, "ALTER TABLE samples ADD COLUMN feature_centroid REAL NOT NULL DEFAULT 0;", migrationError);
+            if (migrationOk && !hasColumn("feature_flatness"))
+                migrationOk = execute(db, "ALTER TABLE samples ADD COLUMN feature_flatness REAL NOT NULL DEFAULT 0;", migrationError);
+            if (migrationOk)
+                migrationOk = execute(db, "PRAGMA user_version=7;", migrationError);
+
+            if (!migrationOk)
+                statusText = "SQLite spectral migration error: " + migrationError;
+            sqlite3_close(db);
+        }
+    }
+
     if (!roots.isEmpty())
         statusText = "Library folders restored. Ready to scan.";
 
