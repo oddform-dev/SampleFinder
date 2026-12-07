@@ -48,7 +48,8 @@ int main()
     veryDifferent.tailEnergyRatio = 1.0f;
     const auto capped = search_ranking::calculateDistance(reference, veryDifferent, true);
     if (capped.duration > 1.0f || capped.transient > 1.0f || capped.noise > 1.0f
-        || capped.attack > 1.0f || capped.tail > 1.0f || capped.band > 1.0f)
+        || capped.attack > 1.0f || capped.tail > 1.0f || capped.band > 1.0f
+        || capped.brightness > 1.0f || capped.texture > 1.0f)
         return fail("Every component distance must stay in [0, 1].");
 
     if (!near(search_ranking::calculateDistance(reference, oppositeBands, false).total, 0.46f))
