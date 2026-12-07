@@ -91,6 +91,11 @@ if(SAMPLEFINDER_BUILD_TESTS)
     target_include_directories(samplefinder_embedding_codec_test PRIVATE Source)
     target_compile_features(samplefinder_embedding_codec_test PRIVATE cxx_std_17)
     add_test(NAME embedding_codec COMMAND samplefinder_embedding_codec_test)
+
+    add_executable(samplefinder_search_ranking_test Tools/SearchRankingTest.cpp)
+    target_include_directories(samplefinder_search_ranking_test PRIVATE Source)
+    target_compile_features(samplefinder_search_ranking_test PRIVATE cxx_std_17)
+    add_test(NAME search_ranking COMMAND samplefinder_search_ranking_test)
 endif()
 
 # Experimental local audio-engine proof of concept.
