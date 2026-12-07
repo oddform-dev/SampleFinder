@@ -244,23 +244,6 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
     error.clear();
     if (!referenceFile.existsAsFile()) { error = "Reference file does not exist."; return results; }
 
-    if (currentSchemaVersion < 7)
-    {
-        const bool spectralMigrationOk =
-            execute(db, "ALTER TABLE samples ADD COLUMN feature_centroid REAL NOT NULL DEFAULT 0;", error)
-            && execute(db, "ALTER TABLE samples ADD COLUMN feature_flatness REAL NOT NULL DEFAULT 0;", error)
-            && execute(db, "PRAGMA user_version=7;", error);
-        if (!spectralMigrationOk)
-        {
-            setStatus("SQLite spectral migration error: " + error, 0, 0, 0);
-            sqlite3_close(db);
-            const juce::ScopedLock guard(lock);
-            scanning = false;
-            return;
-        }
-        currentSchemaVersion = 7;
-    }
-
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(referenceFile));
@@ -333,7 +316,7 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
     sqlite3_finalize(countStatement);
 
     sqlite3_stmt* statement = nullptr;
-    const char* sql = "SELECT file_path, filename, classification, feature_low, feature_mid, feature_high, feature_duration, feature_crest, feature_zcr, feature_attack, feature_tail, clap_embedding FROM samples WHERE scan_state=1 AND feature_duration>0;";
+    const char* sql = "SELECT file_path, filename, classification, feature_low, feature_mid, feature_high, feature_duration, feature_crest, feature_zcr, feature_attack, feature_tail, feature_centroid, feature_flatness, clap_embedding FROM samples WHERE scan_state=1 AND feature_duration>0;";
     if (sqlite3_prepare_v2(db, sql, -1, &statement, nullptr) != SQLITE_OK)
     {
         error = "Cannot prepare search query: " + sqliteError(db, "SQLite");
@@ -669,6 +652,23 @@ void LibraryManager::run()
             scanning = false;
             return;
         }
+    }
+
+    if (currentSchemaVersion < 7)
+    {
+        const bool spectralMigrationOk =
+            execute(db, "ALTER TABLE samples ADD COLUMN feature_centroid REAL NOT NULL DEFAULT 0;", error)
+            && execute(db, "ALTER TABLE samples ADD COLUMN feature_flatness REAL NOT NULL DEFAULT 0;", error)
+            && execute(db, "PRAGMA user_version=7;", error);
+        if (!spectralMigrationOk)
+        {
+            setStatus("SQLite spectral migration error: " + error, 0, 0, 0);
+            sqlite3_close(db);
+            const juce::ScopedLock guard(lock);
+            scanning = false;
+            return;
+        }
+        currentSchemaVersion = 7;
     }
 
     juce::AudioFormatManager formats;
