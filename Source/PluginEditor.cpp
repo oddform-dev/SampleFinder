@@ -1,7 +1,7 @@
 #include "PluginEditor.h"
 
 SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderAudioProcessor& p)
-    : AudioProcessorEditor(&p), juce::Thread("SampleFinder search")
+    : AudioProcessorEditor(&p)
 {
     setSize(700, 780);
     setResizable(true, true);
@@ -83,7 +83,7 @@ SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderA
             });
     };
 
-    referencePlayButton.onClick = [this] { if (referenceFile.existsAsFile()) getProcessor().loadPreviewFile(referenceFile); };
+    referencePlayButton.onClick = [this] { const auto s = getProcessor().getSearchSnapshot(); if (s.referenceFile.existsAsFile()) getProcessor().loadPreviewFile(s.referenceFile); };
     stopButton.onClick = [this] { getProcessor().stopPreview(); };
     searchButton.onClick = [this] { runSearch(); };
 
@@ -97,14 +97,19 @@ SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderA
         resultButtons.push_back(std::move(button));
     }
 
-    refreshLibraryStatus();
-    startTimerHz(10);
-}
+    // setSize() runs before result buttons exist; lay them out now that they have been created.
+    resized();
 
-SampleFinderAudioProcessorEditor::~SampleFinderAudioProcessorEditor()
-{
-    signalThreadShouldExit();
-    stopThread(5000);
+    const auto initialSearch = getProcessor().getSearchSnapshot();
+    displayedSearchRevision = initialSearch.revision;
+    if (initialSearch.referenceFile.existsAsFile())
+        referenceLabel.setText(initialSearch.referenceFile.getFileName() + "   |   "
+            + juce::String(initialSearch.referenceFile.getSize() / 1024) + " KB", juce::dontSendNotification);
+    displayedResults = initialSearch.results;
+    refreshResults();
+    refreshLibraryStatus();
+    timerCallback();
+    startTimerHz(10);
 }
 
 SampleFinderAudioProcessor& SampleFinderAudioProcessorEditor::getProcessor() const
@@ -138,40 +143,54 @@ void SampleFinderAudioProcessorEditor::filesDropped(const juce::StringArray& fil
 
 void SampleFinderAudioProcessorEditor::timerCallback()
 {
-    refreshLibraryStatus();
-    if (isThreadRunning())
+    const auto search = getProcessor().getSearchSnapshot();
+    if (search.revision != displayedSearchRevision)
     {
-        const int total = totalSamples.load();
-        const int done = processedSamples.load();
-        progressValue = total > 0 ? (double) done / (double) total : 0.0;
-        status.setText(total > 0 ? "Searching samples: " + juce::String(done) + " / " + juce::String(total)
-                                 : "Analysing reference and opening index...", juce::dontSendNotification);
-    }
-    else if (searchWasRunning)
-    {
-        searchWasRunning = false;
-        searchFinished = true;
-        searchProgressBar.setVisible(false);
-        refreshResults();
-        if (searchError.isNotEmpty())
-            status.setText("Search error: " + searchError, juce::dontSendNotification);
+        displayedSearchRevision = search.revision;
+        if (search.referenceFile.existsAsFile())
+            referenceLabel.setText(search.referenceFile.getFileName() + "   |   "
+                + juce::String(search.referenceFile.getSize() / 1024) + " KB", juce::dontSendNotification);
         else
-            status.setText("Search complete. " + juce::String(searchResults.size()) + " matches.", juce::dontSendNotification);
-        searchButton.setEnabled(referenceFile.existsAsFile());
-
-        if (pendingReference != juce::File())
+            referenceLabel.setText("Drop a sample here or load reference", juce::dontSendNotification);
+        displayedResults = search.results;
+        refreshResults();
+        if (search.finished)
         {
-            const auto next = pendingReference;
-            pendingReference = juce::File();
-            loadReference(next);
+            searchProgressBar.setVisible(false);
+            status.setText(search.error.isNotEmpty()
+                ? "Search error: " + search.error
+                : "Search complete. " + juce::String(search.results.size()) + " matches.",
+                juce::dontSendNotification);
         }
     }
+
+    if (search.running)
+    {
+        progressValue = search.totalSamples > 0
+            ? (double) search.processedSamples / (double) search.totalSamples : 0.0;
+        searchProgressBar.setVisible(true);
+        status.setText(search.totalSamples > 0
+            ? "Searching samples: " + juce::String(search.processedSamples) + " / " + juce::String(search.totalSamples)
+            : "Analysing reference and opening index...", juce::dontSendNotification);
+    }
+    else
+    {
+        searchProgressBar.setVisible(false);
+        if (search.finished)
+            status.setText(search.error.isNotEmpty()
+                ? "Search error: " + search.error
+                : "Search complete. " + juce::String(search.results.size()) + " matches.",
+                juce::dontSendNotification);
+    }
+
+    refreshLibraryStatus();
 }
 
 void SampleFinderAudioProcessorEditor::refreshLibraryStatus()
 {
     const auto snapshot = getProcessor().getLibraryManager().getSnapshot();
-    if (!searchWasRunning && !isThreadRunning() && !searchFinished)
+    const auto search = getProcessor().getSearchSnapshot();
+    if (!search.running && !search.finished && search.error.isEmpty())
         status.setText(snapshot.status, juce::dontSendNotification);
 
     juce::String rootsText;
@@ -183,79 +202,49 @@ void SampleFinderAudioProcessorEditor::refreshLibraryStatus()
     rootsLabel.setText(rootsText, juce::dontSendNotification);
     scanButton.setButtonText(snapshot.scanning ? "CANCEL SCAN" : "SCAN LIBRARY");
     scanButton.setEnabled(!snapshot.roots.isEmpty() || snapshot.scanning);
-    searchButton.setEnabled(referenceFile.existsAsFile() && !searchWasRunning && !snapshot.roots.isEmpty());
-    referencePlayButton.setEnabled(referenceFile.existsAsFile());
+    searchButton.setEnabled(search.referenceFile.existsAsFile() && !search.running && !snapshot.roots.isEmpty());
+    referencePlayButton.setEnabled(search.referenceFile.existsAsFile());
 }
 
 void SampleFinderAudioProcessorEditor::loadReference(const juce::File& file)
 {
-    // The search thread writes searchResults/searchError until it ends, so do not touch them
-    // meanwhile. Remember the choice and apply it from timerCallback() once the thread is done.
-    if (isThreadRunning())
-    {
-        pendingReference = file;
-        return;
-    }
-
-    referenceFile = file;
-    referenceLabel.setText(file.getFileName() + "   |   " + juce::String(file.getSize() / 1024) + " KB",
-                           juce::dontSendNotification);
-    searchResults.clear();
-    refreshResults();
-    refreshLibraryStatus();
+    getProcessor().setSearchReference(file);
+    timerCallback();
 }
 
 void SampleFinderAudioProcessorEditor::runSearch()
 {
-    if (!referenceFile.existsAsFile() || isThreadRunning())
-        return;
-    const auto snapshot = getProcessor().getLibraryManager().getSnapshot();
-    if (snapshot.scanning)
+    const auto library = getProcessor().getLibraryManager().getSnapshot();
+    if (library.scanning)
     {
         status.setText("Wait for the first library scan to finish.", juce::dontSendNotification);
         return;
     }
-    searchReference = referenceFile;
-    searchSimilarVibe = searchMode.getSelectedId() == 2;
-    processedSamples.store(0);
-    totalSamples.store(0);
+    if (!getProcessor().startSearch(searchMode.getSelectedId() == 2, maxResults))
+        return;
+
+    const auto search = getProcessor().getSearchSnapshot();
+    displayedSearchRevision = search.revision;
+    displayedResults = search.results;
     progressValue = 0.0;
-    searchError.clear();
-    searchResults.clear();
-    searchWasRunning = true;
-    searchFinished = false;
     searchProgressBar.setVisible(true);
     searchButton.setEnabled(false);
     refreshResults();
-    startThread();
-}
-
-void SampleFinderAudioProcessorEditor::run()
-{
-    juce::String error;
-    auto results = getProcessor().getLibraryManager().searchSimilar(searchReference, searchSimilarVibe, maxResults,
-        [this](int done, int total)
-        {
-            processedSamples.store(done);
-            totalSamples.store(total);
-        }, error);
-    searchResults = std::move(results);
-    searchError = error;
 }
 
 void SampleFinderAudioProcessorEditor::playResult(int index)
 {
-    if (!juce::isPositiveAndBelow(index, searchResults.size())) return;
-    getProcessor().loadPreviewFile(juce::File(searchResults.getReference(index).path));
+    if (!juce::isPositiveAndBelow(index, displayedResults.size())) return;
+    getProcessor().loadPreviewFile(juce::File(displayedResults.getReference(index).path));
 }
 
 void SampleFinderAudioProcessorEditor::refreshResults()
 {
     for (int i = 0; i < (int) resultButtons.size(); ++i)
     {
-        if (i < searchResults.size())
+        if (i < displayedResults.size())
         {
-            const auto& result = searchResults.getReference(i);
+            const auto& result = displayedResults.getReference(i);
             resultButtons[(size_t)i]->setButtonText("PLAY  |  " + result.filename + "     "
                 + juce::String(result.score, 1) + "%     " + result.category);
             resultButtons[(size_t)i]->setEnabled(true);
@@ -269,9 +258,7 @@ void SampleFinderAudioProcessorEditor::refreshResults()
         }
     }
 
-    // The search thread finishes independently of the message thread. Explicitly
-    // invalidate both the viewed component and viewport so results appear without
-    // requiring the user to resize the plugin window.
+    // Results are copied from the processor snapshot on the message thread.
     resultsContent.repaint();
     resultsViewport.repaint();
 }

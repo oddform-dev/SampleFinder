@@ -2,14 +2,13 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 #include <vector>
-#include <atomic>
 
 class SampleFinderAudioProcessorEditor final : public juce::AudioProcessorEditor,
-    private juce::Timer, private juce::Thread, public juce::FileDragAndDropTarget
+    private juce::Timer, public juce::FileDragAndDropTarget
 {
 public:
     explicit SampleFinderAudioProcessorEditor(SampleFinderAudioProcessor&);
-    ~SampleFinderAudioProcessorEditor() override;
+    ~SampleFinderAudioProcessorEditor() override = default;
     void paint(juce::Graphics&) override;
     void resized() override;
     void timerCallback() override;
@@ -19,7 +18,6 @@ public:
 
 private:
     static constexpr int maxResults = 20; // rows created and returned by the search
-    void run() override;
     void loadReference(const juce::File& file);
     void runSearch();
     void playResult(int index);
@@ -36,19 +34,11 @@ private:
     juce::TextButton searchButton { "FIND SIMILAR SAMPLES" };
     juce::ProgressBar searchProgressBar { progressValue };
     double progressValue = 0.0;
-    std::atomic<int> processedSamples { 0 };
-    std::atomic<int> totalSamples { 0 };
-    bool searchWasRunning = false;
-    bool searchFinished = false;
-    juce::String searchError;
-    juce::File searchReference;
-    bool searchSimilarVibe = false;
-    juce::Array<LibraryManager::SearchResult> searchResults;
+    uint64_t displayedSearchRevision = 0;
+    juce::Array<LibraryManager::SearchResult> displayedResults;
     juce::Viewport resultsViewport;
     juce::Component resultsContent;
     std::vector<std::unique_ptr<juce::TextButton>> resultButtons;
-    juce::File referenceFile;
-    juce::File pendingReference; // chosen while a search was running; applied when it finishes
     std::unique_ptr<juce::FileChooser> folderChooser, referenceChooser;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleFinderAudioProcessorEditor)
