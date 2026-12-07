@@ -15,6 +15,7 @@ SampleFinderAudioProcessor::~SampleFinderAudioProcessor()
     signalThreadShouldExit();
     if (!stopThread(10000))
         stopThread(-1);
+    previewRequestEvent.signal();
     previewLoaderThread.stopThread(5000);
     previewTransport.stop();
     previewTransport.setSource(nullptr);
@@ -59,7 +60,7 @@ bool SampleFinderAudioProcessor::loadPreviewFile(const juce::File& file)
         pendingPreviewFile = file;
         previewRequestPending = true;
     }
-    previewLoaderThread.notify();
+    previewRequestEvent.signal();
     return true;
 }
 
@@ -79,7 +80,7 @@ void SampleFinderAudioProcessor::runPreviewLoader()
 {
     while (!previewLoaderThread.threadShouldExit())
     {
-        previewLoaderThread.wait(100);
+        previewRequestEvent.wait(-1);
         if (previewLoaderThread.threadShouldExit())
             break;
 
