@@ -83,7 +83,7 @@ SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderA
             });
     };
 
-    referencePlayButton.onClick = [this] { if (referenceFile.existsAsFile()) getProcessor().loadPreviewFile(referenceFile); };
+    referencePlayButton.onClick = [this] { const auto s = getProcessor().getSearchSnapshot(); if (s.referenceFile.existsAsFile()) getProcessor().loadPreviewFile(s.referenceFile); };
     stopButton.onClick = [this] { getProcessor().stopPreview(); };
     searchButton.onClick = [this] { runSearch(); };
 
@@ -171,7 +171,14 @@ void SampleFinderAudioProcessorEditor::timerCallback()
             : "Analysing reference and opening index...", juce::dontSendNotification);
     }
     else
+    {
         searchProgressBar.setVisible(false);
+        if (search.finished)
+            status.setText(search.error.isNotEmpty()
+                ? "Search error: " + search.error
+                : "Search complete. " + juce::String(search.results.size()) + " matches.",
+                juce::dontSendNotification);
+    }
 
     refreshLibraryStatus();
 }
@@ -248,9 +255,7 @@ void SampleFinderAudioProcessorEditor::refreshResults()
         }
     }
 
-    // The search thread finishes independently of the message thread. Explicitly
-    // invalidate both the viewed component and viewport so results appear without
-    // requiring the user to resize the plugin window.
+    // Results are copied from the processor snapshot on the message thread.
     resultsContent.repaint();
     resultsViewport.repaint();
 }
