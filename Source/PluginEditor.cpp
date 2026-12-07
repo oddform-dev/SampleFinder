@@ -17,7 +17,7 @@ namespace
         button.setColour(juce::TextButton::buttonOnColourId, accent);
         button.setColour(juce::TextButton::textColourOffId, highlighted ? bg : text);
         button.setColour(juce::TextButton::textColourOnId, bg);
-        button.setColour(juce::TextButton::button בהColourId, panel2);
+        button.setColour(juce::TextButton::buttonColourId, panel2);
     }
 }
 
@@ -138,7 +138,7 @@ void SampleResultRow::paint(juce::Graphics& g)
     auto r = getLocalBounds().toFloat();
     g.setColour(juce::Colour(0xff171d22));
     g.fillRoundedRectangle(r, 9.0f);
-    g.setColour(rankColour);
+    g.setColour(border);
     g.drawRoundedRectangle(r.reduced(0.5f), 9.0f, 1.0f);
 }
 
