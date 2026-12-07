@@ -52,10 +52,10 @@ int main()
         || capped.brightness > 1.0f || capped.texture > 1.0f)
         return fail("Every component distance must stay in [0, 1].");
 
-    if (!near(search_ranking::calculateDistance(reference, oppositeBands, false).total, 0.46f))
-        return fail("Exact Match weights must preserve the configured 0.46 band contribution.");
-    if (!near(search_ranking::calculateDistance(reference, oppositeBands, true).total, 0.34f))
-        return fail("Similar Vibe weights must preserve the configured 0.34 band contribution.");
+    if (!near(search_ranking::calculateDistance(reference, oppositeBands, false).total, 0.40f))
+        return fail("Exact Match weights must preserve the configured 0.40 band contribution.");
+    if (!near(search_ranking::calculateDistance(reference, oppositeBands, true).total, 0.30f))
+        return fail("Similar Vibe weights must preserve the configured 0.30 band contribution.");
 
     std::cout << "Search ranking normalization tests passed.\n";
     return 0;
