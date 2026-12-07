@@ -3,7 +3,7 @@
 
 SampleFinderAudioProcessor::SampleFinderAudioProcessor()
     : AudioProcessor(BusesProperties().withInput("Input", juce::AudioChannelSet::stereo(), true).withOutput("Output", juce::AudioChannelSet::stereo(), true)),
-      juce::Thread("SampleFinder search")
+      juce::Thread("SampleFinder search"), previewLoaderThread(*this)
 {
     previewFormats.registerBasicFormats();
     previewReadThread.startThread();
@@ -72,6 +72,8 @@ void SampleFinderAudioProcessor::stopPreview()
     }
     previewLoaderThread.notify();
 }
+
+void SampleFinderAudioProcessor::PreviewLoaderThread::run() { owner.runPreviewLoader(); }
 
 void SampleFinderAudioProcessor::runPreviewLoader()
 {
