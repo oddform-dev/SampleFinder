@@ -12,7 +12,8 @@ SampleFinderAudioProcessor::SampleFinderAudioProcessor()
 SampleFinderAudioProcessor::~SampleFinderAudioProcessor()
 {
     signalThreadShouldExit();
-    stopThread(-1);
+    if (!stopThread(10000))
+        stopThread(-1);
     previewTransport.stop();
     previewTransport.setSource(nullptr);
     previewReadThread.stopThread(2000);
@@ -135,7 +136,8 @@ void SampleFinderAudioProcessor::run()
     }
     juce::String error;
     auto results = libraryManager.searchSimilar(reference, similarVibe, limit,
-        [this](int done, int total) { processedSamples.store(done); totalSamples.store(total); }, error);
+        [this](int done, int total) { processedSamples.store(done); totalSamples.store(total); },
+        error, [this] { return threadShouldExit(); });
     const juce::ScopedLock guard(searchLock);
     searchResults = std::move(results);
     searchError = error;
