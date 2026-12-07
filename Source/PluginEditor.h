@@ -2,6 +2,18 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 #include <vector>
+#include <functional>
+
+class WaveformView final : public juce::Component
+{
+public:
+    void setFile(const juce::File& file);
+    void paint(juce::Graphics& g) override;
+private:
+    std::vector<float> peaks;
+    juce::Colour waveformColour { 0xffffcc36 };
+    juce::String fileName;
+};
 
 class SampleResultButton final : public juce::TextButton
 {
@@ -28,6 +40,20 @@ private:
     bool dragStarted = false;
 };
 
+class SampleResultRow final : public juce::Component
+{
+public:
+    SampleResultRow(std::function<void()> onPlay);
+    void setResult(const LibraryManager::SearchResult& result, int rank);
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+    SampleResultButton playButton;
+private:
+    juce::Label filename, tags, score;
+    WaveformView waveform;
+    bool selected = false;
+};
+
 class SampleFinderAudioProcessorEditor final : public juce::AudioProcessorEditor,
     private juce::Timer, public juce::FileDragAndDropTarget
 {
@@ -42,18 +68,18 @@ public:
     void filesDropped(const juce::StringArray& files, int x, int y) override;
 
 private:
-    static constexpr int maxResults = 20; // rows created and returned by the search
+    static constexpr int maxResults = 20;
     void loadReference(const juce::File& file);
     void runSearch();
     void playResult(int index);
     void refreshResults();
     SampleFinderAudioProcessor& getProcessor() const;
 
-    juce::Label title, status, rootsLabel, referenceLabel, resultsHeading;
-    juce::TextButton addLibraryButton { "ADD LIBRARY" };
+    juce::Label title, status, rootsLabel, referenceLabel, resultsHeading, libraryHeading, indexedLabel;
+    juce::TextButton addLibraryButton { "+  ADD LIBRARY" };
     juce::TextButton scanButton { "SCAN LIBRARY" };
     juce::TextButton loadReferenceButton { "LOAD REFERENCE" };
-    juce::TextButton referencePlayButton { "PLAY REFERENCE" };
+    juce::TextButton referencePlayButton { "PLAY" };
     juce::TextButton stopButton { "STOP" };
     juce::ComboBox searchMode;
     juce::TextButton searchButton { "FIND SIMILAR SAMPLES" };
@@ -63,7 +89,8 @@ private:
     juce::Array<LibraryManager::SearchResult> displayedResults;
     juce::Viewport resultsViewport;
     juce::Component resultsContent;
-    std::vector<std::unique_ptr<SampleResultButton>> resultButtons;
+    std::vector<std::unique_ptr<SampleResultRow>> resultRows;
+    WaveformView referenceWaveform;
     std::unique_ptr<juce::FileChooser> folderChooser, referenceChooser;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleFinderAudioProcessorEditor)
