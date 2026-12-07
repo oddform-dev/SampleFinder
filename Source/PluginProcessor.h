@@ -52,12 +52,20 @@ private:
     uint64_t searchRevision = 0;
     void run() override;
     void runPreviewLoader();
+    class PreviewLoaderThread final : public juce::Thread
+    {
+    public:
+        explicit PreviewLoaderThread(SampleFinderAudioProcessor& p) : juce::Thread("SampleFinder preview loader"), owner(p) {}
+        void run() override;
+    private:
+        SampleFinderAudioProcessor& owner;
+    };
     juce::AudioFormatManager previewFormats;
     juce::TimeSliceThread previewReadThread { "SampleFinder preview read" }; // must outlive previewTransport
     juce::AudioTransportSource previewTransport;
     std::unique_ptr<juce::AudioFormatReaderSource> previewReaderSource;
     juce::AudioBuffer<float> previewBuffer;
-    juce::Thread previewLoaderThread { "SampleFinder preview loader" };
+    PreviewLoaderThread previewLoaderThread;
     juce::CriticalSection previewRequestLock;
     juce::File pendingPreviewFile;
     bool previewRequestPending = false;
