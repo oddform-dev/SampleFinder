@@ -1,6 +1,7 @@
 #include "LibraryManager.h"
 #include "AudioClassifier.h"
 #include "EmbeddingCodec.h"
+#include "SearchRanking.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -363,18 +364,16 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
         const float attack = (float) sqlite3_column_double(statement, 9);
         const float tail = (float) sqlite3_column_double(statement, 10);
 
-        const float bandDistance = std::abs(low - reference.lowRatio) + std::abs(mid - reference.midRatio)
-                                 + std::abs(high - reference.highRatio);
-        const float durationDistance = std::min(1.0f, std::abs(std::log1p(duration) - std::log1p(reference.durationSeconds)) / 2.0f);
-        const float transientDistance = std::min(1.0f, std::abs(crest - reference.crestFactor) / 8.0f);
-        const float noiseDistance = std::min(1.0f, std::abs(zcr - reference.zeroCrossingRate) * 4.0f);
-        const float attackDistance = std::min(1.0f, std::abs(attack - reference.attackTimeSeconds) / 0.08f);
-        const float tailDistance = std::min(1.0f, std::abs(tail - reference.tailEnergyRatio));
-        float distance = similarVibe
-            ? 0.34f * bandDistance + 0.16f * durationDistance + 0.16f * transientDistance
-                + 0.08f * noiseDistance + 0.16f * attackDistance + 0.10f * tailDistance
-            : 0.46f * bandDistance + 0.14f * durationDistance + 0.14f * transientDistance
-                + 0.06f * noiseDistance + 0.14f * attackDistance + 0.06f * tailDistance;
+        const search_ranking::Features referenceFeatures {
+            reference.lowRatio, reference.midRatio, reference.highRatio,
+            reference.durationSeconds, reference.crestFactor, reference.zeroCrossingRate,
+            reference.attackTimeSeconds, reference.tailEnergyRatio
+        };
+        const search_ranking::Features candidateFeatures {
+            low, mid, high, duration, crest, zcr, attack, tail
+        };
+        const auto featureDistance = search_ranking::calculateDistance(referenceFeatures, candidateFeatures, similarVibe);
+        float distance = featureDistance.total;
 
         if (hasReferenceEmbedding)
         {
