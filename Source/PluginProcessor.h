@@ -2,7 +2,7 @@
 #include <JuceHeader.h>
 #include "LibraryManager.h"
 
-class SampleFinderAudioProcessor final : public juce::AudioProcessor
+class SampleFinderAudioProcessor final : public juce::AudioProcessor, private juce::Thread
 {
 public:
     SampleFinderAudioProcessor();
@@ -24,12 +24,32 @@ public:
     void changeProgramName(int, const juce::String&) override {}
     void getStateInformation(juce::MemoryBlock&) override;
     void setStateInformation(const void*, int) override;
+    struct SearchSnapshot {
+        juce::File referenceFile;
+        juce::Array<LibraryManager::SearchResult> results;
+        juce::String error;
+        int processedSamples = 0, totalSamples = 0;
+        uint64_t revision = 0;
+        bool running = false, finished = false;
+    };
     LibraryManager& getLibraryManager() noexcept { return libraryManager; }
+    void setSearchReference(const juce::File& file);
+    bool startSearch(bool similarVibe, int limit);
+    SearchSnapshot getSearchSnapshot() const;
     bool loadPreviewFile(const juce::File& file);
     void stopPreview();
     bool isPreviewPlaying() const noexcept { return previewTransport.isPlaying(); }
 private:
+    void run() override;
     LibraryManager libraryManager;
+    mutable juce::CriticalSection searchLock;
+    juce::File searchReference, pendingReference;
+    juce::Array<LibraryManager::SearchResult> searchResults;
+    juce::String searchError;
+    std::atomic<int> processedSamples { 0 }, totalSamples { 0 };
+    int searchLimit = 20;
+    bool searchSimilarVibe = false, searchRunning = false, searchFinished = false;
+    uint64_t searchRevision = 0;
     juce::AudioFormatManager previewFormats;
     juce::TimeSliceThread previewReadThread { "SampleFinder preview read" }; // must outlive previewTransport
     juce::AudioTransportSource previewTransport;
