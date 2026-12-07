@@ -2,7 +2,6 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 #include <vector>
-#include <atomic>
 
 class SampleFinderAudioProcessorEditor final : public juce::AudioProcessorEditor,
     private juce::Timer, public juce::FileDragAndDropTarget
