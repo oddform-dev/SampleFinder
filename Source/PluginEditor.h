@@ -3,6 +3,31 @@
 #include "PluginProcessor.h"
 #include <vector>
 
+class SampleResultButton final : public juce::TextButton
+{
+public:
+    void setSamplePath(const juce::String& path) { samplePath = path; }
+    void mouseDrag(const juce::MouseEvent& event) override
+    {
+        if (!dragStarted && event.getDistanceFromDragStart() > 6 && samplePath.isNotEmpty())
+        {
+            const juce::File file(samplePath);
+            if (file.existsAsFile())
+                dragStarted = juce::DragAndDropContainer::performExternalDragDropOfFiles(
+                    juce::StringArray(file.getFullPathName()), false, this);
+        }
+        juce::TextButton::mouseDrag(event);
+    }
+    void mouseDown(const juce::MouseEvent& event) override
+    {
+        dragStarted = false;
+        juce::TextButton::mouseDown(event);
+    }
+private:
+    juce::String samplePath;
+    bool dragStarted = false;
+};
+
 class SampleFinderAudioProcessorEditor final : public juce::AudioProcessorEditor,
     private juce::Timer, public juce::FileDragAndDropTarget
 {
@@ -38,7 +63,7 @@ private:
     juce::Array<LibraryManager::SearchResult> displayedResults;
     juce::Viewport resultsViewport;
     juce::Component resultsContent;
-    std::vector<std::unique_ptr<juce::TextButton>> resultButtons;
+    std::vector<std::unique_ptr<SampleResultButton>> resultButtons;
     std::unique_ptr<juce::FileChooser> folderChooser, referenceChooser;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleFinderAudioProcessorEditor)

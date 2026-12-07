@@ -2,6 +2,7 @@
 #include <cmath>
 #include <vector>
 #include <algorithm>
+#include <juce_dsp/juce_dsp.h>
 
 namespace
 {
@@ -60,7 +61,38 @@ AudioClassification AudioClassifier::analyse(juce::AudioFormatReader& reader)
     result.highRatio = (float) (highEnergy / energy);
     const float rms = (float) std::sqrt(total / count);
     result.crestFactor = rms > 1.0e-6f ? peak / rms : 0.0f;
+
     result.zeroCrossingRate = (float) crossings / (float) count;
+
+    // Spectral centroid (brightness) and flatness (noise-like texture).
+    constexpr int fftOrder = 11;
+    constexpr int fftSize = 1 << fftOrder;
+    juce::dsp::FFT fft(fftOrder);
+    std::vector<float> spectrum((size_t) fftSize * 2, 0.0f);
+    const int fftSamples = juce::jmin(count, fftSize);
+    for (int i = 0; i < fftSamples; ++i)
+    {
+        const float window = 0.5f - 0.5f * std::cos(2.0f * juce::MathConstants<float>::pi
+            * (float) i / (float) juce::jmax(1, fftSamples - 1));
+        spectrum[(size_t) i] = x[i] * window;
+    }
+    fft.performFrequencyOnlyForwardTransform(spectrum.data(), true);
+    double magnitudeSum = 0.0, weightedMagnitude = 0.0, logMagnitudeSum = 0.0;
+    constexpr int bins = fftSize / 2 + 1;
+    for (int bin = 1; bin < bins; ++bin)
+    {
+        const double magnitude = juce::jmax(1.0e-12f, spectrum[(size_t) bin]);
+        magnitudeSum += magnitude;
+        weightedMagnitude += magnitude * (double) bin;
+        logMagnitudeSum += std::log(magnitude);
+    }
+    if (magnitudeSum > 0.0)
+    {
+        result.spectralCentroid = clamp01((float) (weightedMagnitude / magnitudeSum / (double) (bins - 1)));
+        const double arithmeticMean = magnitudeSum / (double) (bins - 1);
+        const double geometricMean = std::exp(logMagnitudeSum / (double) (bins - 1));
+        result.spectralFlatness = clamp01((float) (geometricMean / juce::jmax(1.0e-12, arithmeticMean)));
+    }
 
     // Transient envelope: 5 ms RMS windows capture attack timing and tail behaviour.
     const int envelopeWindow = juce::jmax(1, (int) std::round(reader.sampleRate * 0.005));

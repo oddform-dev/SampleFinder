@@ -74,7 +74,7 @@ if(SAMPLEFINDER_BUILD_PLUGIN)
         target_link_options(SampleFinder_VST3 PRIVATE "/DELAYLOAD:onnxruntime.dll")
         target_link_libraries(SampleFinder_VST3 PRIVATE delayimp)
     endif()
-    target_link_libraries(SampleFinder PRIVATE samplefinder_sqlite onnxruntime_imported juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
+    target_link_libraries(SampleFinder PRIVATE samplefinder_sqlite onnxruntime_imported juce::juce_dsp juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
     add_custom_command(TARGET SampleFinder_VST3 POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:SampleFinder_VST3>"
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:SampleFinder_VST3>/../Resources/clap"
@@ -91,6 +91,11 @@ if(SAMPLEFINDER_BUILD_TESTS)
     target_include_directories(samplefinder_embedding_codec_test PRIVATE Source)
     target_compile_features(samplefinder_embedding_codec_test PRIVATE cxx_std_17)
     add_test(NAME embedding_codec COMMAND samplefinder_embedding_codec_test)
+
+    add_executable(samplefinder_search_ranking_test Tools/SearchRankingTest.cpp)
+    target_include_directories(samplefinder_search_ranking_test PRIVATE Source)
+    target_compile_features(samplefinder_search_ranking_test PRIVATE cxx_std_17)
+    add_test(NAME search_ranking COMMAND samplefinder_search_ranking_test)
 endif()
 
 # Experimental local audio-engine proof of concept.
