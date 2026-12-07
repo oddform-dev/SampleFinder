@@ -67,6 +67,7 @@ private:
     juce::AudioBuffer<float> previewBuffer;
     PreviewLoaderThread previewLoaderThread;
     juce::CriticalSection previewRequestLock;
+    juce::WaitableEvent previewRequestEvent;
     juce::File pendingPreviewFile;
     bool previewRequestPending = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleFinderAudioProcessor)
