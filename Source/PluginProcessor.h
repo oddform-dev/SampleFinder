@@ -41,7 +41,6 @@ public:
     void stopPreview();
     bool isPreviewPlaying() const noexcept { return previewTransport.isPlaying(); }
 private:
-    void run() override;
     LibraryManager libraryManager;
     mutable juce::CriticalSection searchLock;
     juce::File searchReference, pendingReference;
@@ -51,10 +50,16 @@ private:
     int searchLimit = 20;
     bool searchSimilarVibe = false, searchRunning = false, searchFinished = false;
     uint64_t searchRevision = 0;
+    void run() override;
+    void runPreviewLoader();
     juce::AudioFormatManager previewFormats;
     juce::TimeSliceThread previewReadThread { "SampleFinder preview read" }; // must outlive previewTransport
     juce::AudioTransportSource previewTransport;
     std::unique_ptr<juce::AudioFormatReaderSource> previewReaderSource;
     juce::AudioBuffer<float> previewBuffer;
+    juce::Thread previewLoaderThread { "SampleFinder preview loader" };
+    juce::CriticalSection previewRequestLock;
+    juce::File pendingPreviewFile;
+    bool previewRequestPending = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleFinderAudioProcessor)
 };
