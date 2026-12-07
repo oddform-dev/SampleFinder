@@ -57,6 +57,13 @@ int main()
     if (!near(search_ranking::calculateDistance(reference, oppositeBands, true).total, 0.30f))
         return fail("Similar Vibe weights must preserve the configured 0.30 band contribution.");
 
+    Features differentSpectrum = reference;
+    differentSpectrum.spectralCentroid = 0.5f;
+    differentSpectrum.spectralFlatness = 1.0f;
+    const auto spectral = search_ranking::calculateDistance(reference, differentSpectrum, false);
+    if (!near(spectral.brightness, 1.0f) || !near(spectral.texture, 1.0f))
+        return fail("Spectral brightness and texture distances must be independently normalized.");
+
     std::cout << "Search ranking normalization tests passed.\n";
     return 0;
 }
