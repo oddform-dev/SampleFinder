@@ -15,6 +15,8 @@ namespace search_ranking
         float zeroCrossingRate = 0.0f;
         float attackTimeSeconds = 0.0f;
         float tailEnergyRatio = 0.0f;
+        float spectralCentroid = 0.0f;
+        float spectralFlatness = 0.0f;
     };
 
     struct DistanceBreakdown
@@ -25,6 +27,8 @@ namespace search_ranking
         float noise = 0.0f;
         float attack = 0.0f;
         float tail = 0.0f;
+        float brightness = 0.0f;
+        float texture = 0.0f;
         float total = 0.0f;
     };
 
@@ -49,12 +53,16 @@ namespace search_ranking
         d.noise = std::min(1.0f, std::abs(candidate.zeroCrossingRate - reference.zeroCrossingRate) * 4.0f);
         d.attack = std::min(1.0f, std::abs(candidate.attackTimeSeconds - reference.attackTimeSeconds) / 0.08f);
         d.tail = std::min(1.0f, std::abs(candidate.tailEnergyRatio - reference.tailEnergyRatio));
+        d.brightness = std::min(1.0f, std::abs(candidate.spectralCentroid - reference.spectralCentroid) * 2.0f);
+        d.texture = std::min(1.0f, std::abs(candidate.spectralFlatness - reference.spectralFlatness));
 
         d.total = similarVibe
-            ? 0.34f * d.band + 0.16f * d.duration + 0.16f * d.transient
-                + 0.08f * d.noise + 0.16f * d.attack + 0.10f * d.tail
-            : 0.46f * d.band + 0.14f * d.duration + 0.14f * d.transient
-                + 0.06f * d.noise + 0.14f * d.attack + 0.06f * d.tail;
+            ? 0.30f * d.band + 0.12f * d.duration + 0.12f * d.transient
+                + 0.06f * d.noise + 0.12f * d.attack + 0.08f * d.tail
+                + 0.10f * d.brightness + 0.10f * d.texture
+            : 0.40f * d.band + 0.12f * d.duration + 0.12f * d.transient
+                + 0.05f * d.noise + 0.12f * d.attack + 0.05f * d.tail
+                + 0.07f * d.brightness + 0.07f * d.texture;
         return d;
     }
 }
