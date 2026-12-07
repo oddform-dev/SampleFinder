@@ -18,6 +18,7 @@ public:
     void filesDropped(const juce::StringArray& files, int x, int y) override;
 
 private:
+    static constexpr int maxResults = 20; // rows created and returned by the search
     void run() override;
     void loadReference(const juce::File& file);
     void runSearch();
@@ -39,7 +40,6 @@ private:
     std::atomic<int> totalSamples { 0 };
     bool searchWasRunning = false;
     bool searchFinished = false;
-    bool searchFinished = false;
     juce::String searchError;
     juce::File searchReference;
     bool searchSimilarVibe = false;
@@ -48,6 +48,7 @@ private:
     juce::Component resultsContent;
     std::vector<std::unique_ptr<juce::TextButton>> resultButtons;
     juce::File referenceFile;
+    juce::File pendingReference; // chosen while a search was running; applied when it finishes
     std::unique_ptr<juce::FileChooser> folderChooser, referenceChooser;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleFinderAudioProcessorEditor)

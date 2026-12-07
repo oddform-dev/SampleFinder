@@ -31,11 +31,14 @@ jobs:
           if ($wavCount -lt 2) { throw "Expected WAV files in dataset archive, found $wavCount." }
           "Dataset WAV files: $wavCount" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
       - name: Set up MSVC
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: ilammy/msvc-dev-cmd@v1.13.0
         with:
           arch: x64
       - name: Set up CMake and Ninja
-        uses: lukka/get-cmake@latest
+        uses: lukka/get-cmake@v4.3.0
+        with:
+          cmakeVersion: 3.31.6
+          ninjaVersion: 1.12.1
       - name: Configure ONNX Runtime POC
         run: cmake -S . -B build-engine -G Ninja -DCMAKE_BUILD_TYPE=Release -DSAMPLEFINDER_BUILD_PLUGIN=OFF -DSAMPLEFINDER_BUILD_ENGINE_POC=ON
       - name: Build POC
@@ -44,11 +47,11 @@ jobs:
         shell: pwsh
         run: Invoke-WebRequest -Uri "https://raw.githubusercontent.com/onnx/onnx/v1.17.0/onnx/backend/test/data/node/test_sigmoid/model.onnx" -OutFile "build-engine/sigmoid.onnx"
       - name: Download CLAP HTSAT audio encoder
-        shell: pwsh
-        run: |
-          $modelUrl = "https://huggingface.co/icybawss/clap-htsat-unfused-audio-encoder-onnx/resolve/main/audio_model.onnx"
-          Invoke-WebRequest -Uri $modelUrl -OutFile "build-engine/audio_model.onnx"
-          if ((Get-Item "build-engine/audio_model.onnx").Length -lt 1000000) { throw "Downloaded CLAP model is unexpectedly small." }
+        uses: ./.github/actions/fetch-clap-model
+        with:
+          output: build-engine/audio_model.onnx
+          revision: ${{ vars.CLAP_MODEL_REVISION }}
+          sha256: ${{ vars.CLAP_MODEL_SHA256 }}
       - name: Generate deterministic WAV fixture
         shell: pwsh
         run: |

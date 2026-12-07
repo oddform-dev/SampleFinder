@@ -84,6 +84,15 @@ if(SAMPLEFINDER_BUILD_PLUGIN)
 endif()
 
 
+# Dependency-free unit tests (no JUCE / ONNX needed).
+option(SAMPLEFINDER_BUILD_TESTS "Build the embedding codec unit test" ON)
+if(SAMPLEFINDER_BUILD_TESTS)
+    add_executable(samplefinder_embedding_codec_test Tools/EmbeddingCodecTest.cpp)
+    target_include_directories(samplefinder_embedding_codec_test PRIVATE Source)
+    target_compile_features(samplefinder_embedding_codec_test PRIVATE cxx_std_17)
+    add_test(NAME embedding_codec COMMAND samplefinder_embedding_codec_test)
+endif()
+
 # Experimental local audio-engine proof of concept.
 option(SAMPLEFINDER_BUILD_ENGINE_POC "Build the ONNX Runtime audio-engine smoke test" OFF)
 if(SAMPLEFINDER_BUILD_ENGINE_POC)

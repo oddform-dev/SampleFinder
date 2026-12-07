@@ -5,7 +5,7 @@
 
 namespace
 {
-    constexpr int maxAnalysisSamples = 88200; // 2 seconds at 44.1 kHz
+    constexpr double maxAnalysisSeconds = 2.0; // analysis window, independent of the file's sample rate
 
     float clamp01(float x) { return juce::jlimit(0.0f, 1.0f, x); }
 }
@@ -16,6 +16,7 @@ AudioClassification AudioClassifier::analyse(juce::AudioFormatReader& reader)
     if (reader.lengthInSamples == 0 || reader.sampleRate <= 0.0 || reader.numChannels == 0)
         return result;
 
+    const auto maxAnalysisSamples = (int64) std::llround(reader.sampleRate * maxAnalysisSeconds);
     const int count = (int) juce::jmin<int64>(maxAnalysisSamples, reader.lengthInSamples);
     if (count < 128)
         return result;

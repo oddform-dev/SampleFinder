@@ -60,6 +60,7 @@ ClapEngine::ClapEngine(const juce::File& modelFile, bool initializeEnvironment)
                 throw std::runtime_error("Cannot load ONNX Runtime DLL. Windows error: " + std::to_string(GetLastError()));
         }
 #endif
+        runtimeLoaded = true;
         // Stage 1 deliberately stops after LoadLibrary succeeds. Do not call any ONNX
         // Runtime API yet: this isolates DLL loading from Ort::Env initialization.
         if (!initializeEnvironment)

@@ -87,7 +87,7 @@ SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderA
     stopButton.onClick = [this] { getProcessor().stopPreview(); };
     searchButton.onClick = [this] { runSearch(); };
 
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < maxResults; ++i)
     {
         auto button = std::make_unique<juce::TextButton>("");
         button->setEnabled(false);
@@ -158,6 +158,13 @@ void SampleFinderAudioProcessorEditor::timerCallback()
         else
             status.setText("Search complete. " + juce::String(searchResults.size()) + " matches.", juce::dontSendNotification);
         searchButton.setEnabled(referenceFile.existsAsFile());
+
+        if (pendingReference != juce::File())
+        {
+            const auto next = pendingReference;
+            pendingReference = juce::File();
+            loadReference(next);
+        }
     }
 }
 
@@ -182,6 +189,14 @@ void SampleFinderAudioProcessorEditor::refreshLibraryStatus()
 
 void SampleFinderAudioProcessorEditor::loadReference(const juce::File& file)
 {
+    // The search thread writes searchResults/searchError until it ends, so do not touch them
+    // meanwhile. Remember the choice and apply it from timerCallback() once the thread is done.
+    if (isThreadRunning())
+    {
+        pendingReference = file;
+        return;
+    }
+
     referenceFile = file;
     referenceLabel.setText(file.getFileName() + "   |   " + juce::String(file.getSize() / 1024) + " KB",
                            juce::dontSendNotification);
@@ -218,7 +233,7 @@ void SampleFinderAudioProcessorEditor::runSearch()
 void SampleFinderAudioProcessorEditor::run()
 {
     juce::String error;
-    auto results = getProcessor().getLibraryManager().searchSimilar(searchReference, searchSimilarVibe, 20,
+    auto results = getProcessor().getLibraryManager().searchSimilar(searchReference, searchSimilarVibe, maxResults,
         [this](int done, int total)
         {
             processedSamples.store(done);
@@ -302,11 +317,11 @@ void SampleFinderAudioProcessorEditor::resized()
 
     // The result buttons live inside the viewport's content component.
     // Give the viewport the remaining editor area and size the content so all
-    // ten result rows are laid out in its own coordinate space.
+    // result rows are laid out in its own coordinate space (the viewport scrolls).
     resultsViewport.setBounds(area);
-    const int rowHeight = juce::jmax(28, juce::jmin(42, area.getHeight() / 10));
+    const int rowHeight = 34;
     const int rowGap = 3;
-    const int contentHeight = 10 * (rowHeight + rowGap);
+    const int contentHeight = maxResults * (rowHeight + rowGap);
     resultsContent.setSize(area.getWidth(), juce::jmax(area.getHeight(), contentHeight));
 
     for (int i = 0; i < (int) resultButtons.size(); ++i)

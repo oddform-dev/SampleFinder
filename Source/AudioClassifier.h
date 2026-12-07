@@ -19,6 +19,6 @@ struct AudioClassification
 class AudioClassifier final
 {
 public:
-    static constexpr int analysisVersion = 3;
+    static constexpr int analysisVersion = 4; // 4: analysis window is 2 s at the file's own sample rate
     static AudioClassification analyse(juce::AudioFormatReader& reader);
 };
