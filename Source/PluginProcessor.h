@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "LibraryManager.h"
+#include <atomic>
 
 class SampleFinderAudioProcessor final : public juce::AudioProcessor, private juce::Thread
 {
