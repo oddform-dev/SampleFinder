@@ -39,7 +39,6 @@ private:
     std::atomic<int> totalSamples { 0 };
     bool searchWasRunning = false;
     bool searchFinished = false;
-    bool searchFinished = false;
     juce::String searchError;
     juce::File searchReference;
     bool searchSimilarVibe = false;
