@@ -71,7 +71,7 @@ void SampleFinderAudioProcessor::stopPreview()
         pendingPreviewFile = juce::File();
         previewRequestPending = true;
     }
-    previewLoaderThread.notify();
+    previewRequestEvent.signal();
 }
 
 void SampleFinderAudioProcessor::PreviewLoaderThread::run() { owner.runPreviewLoader(); }
