@@ -8,6 +8,7 @@ class WaveformView final : public juce::Component
 {
 public:
     void setFile(const juce::File& file);
+    void setWaveformColour(juce::Colour colour) { waveformColour = colour; repaint(); }
     void paint(juce::Graphics& g) override;
 private:
     std::vector<float> peaks;
