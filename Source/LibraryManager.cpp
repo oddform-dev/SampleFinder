@@ -116,9 +116,8 @@ namespace
 
 LibraryManager::LibraryManager() : juce::Thread("SampleFinder library index")
 {
-    // Stage 1: load the ONNX Runtime DLL and create Ort::Env only.
-    // CLAP model/session creation remains disabled until this host-load test passes.
-    clapEngine = std::make_unique<ClapEngine>(ClapEngine::getBundledModelFile(), false);
+    // Initialize the bundled CLAP encoder; failed initialization keeps DSP fallback available.
+    clapEngine = std::make_unique<ClapEngine>(ClapEngine::getBundledModelFile(), true);
     databaseFile = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
                        .getChildFile("oddform-dev").getChildFile("SampleFinder")
                        .getChildFile("library.sqlite");
@@ -224,10 +223,11 @@ void LibraryManager::loadSavedRoots()
     if (!roots.isEmpty())
         statusText = "Library folders restored. Ready to scan.";
 
-    if (clapEngine == nullptr || !clapEngine->isRuntimeReady())
-        statusText = "ONNX Runtime unavailable. DSP search remains available.";
+    if (clapEngine == nullptr || !clapEngine->isReady())
+        statusText = "CLAP unavailable. DSP search remains available: "
+            + (clapEngine != nullptr ? clapEngine->getLastError() : juce::String("engine not created"));
     else
-        statusText = "ONNX Runtime DLL loaded only. Ort::Env and CLAP session disabled; DSP search available.";
+        statusText = "CLAP encoder ready. Scan Library to build perceptual embeddings.";
 
     // Restore the persisted index summary immediately when the plugin is opened.
     // A new plugin build must not look like an empty library just because no scan ran yet.
@@ -360,6 +360,22 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
     if (sqlite3_step(countStatement) == SQLITE_ROW) total = sqlite3_column_int(countStatement, 0);
     sqlite3_finalize(countStatement);
 
+    // Keep one scoring path for the whole library until every eligible row has a current vector.
+    int samplesWithoutEmbedding = 0;
+    if (sqlite3_prepare_v2(db,
+        "SELECT COUNT(*) FROM samples WHERE scan_state=1 AND feature_duration>0 "
+        "AND (clap_version<>2 OR clap_embedding IS NULL OR length(clap_embedding)<>516);",
+        -1, &countStatement, nullptr) != SQLITE_OK)
+    {
+        error = "Cannot check CLAP index coverage: " + sqliteError(db, "SQLite");
+        sqlite3_close(db);
+        return results;
+    }
+    if (sqlite3_step(countStatement) == SQLITE_ROW)
+        samplesWithoutEmbedding = sqlite3_column_int(countStatement, 0);
+    sqlite3_finalize(countStatement);
+    const bool useClapRanking = hasReferenceEmbedding && samplesWithoutEmbedding == 0;
+
     sqlite3_stmt* statement = nullptr;
     const char* sql = "SELECT file_path, filename, classification, feature_low, feature_mid, feature_high, feature_duration, feature_crest, feature_zcr, feature_attack, feature_tail, feature_centroid, feature_flatness, clap_embedding FROM samples WHERE scan_state=1 AND feature_duration>0;";
     if (sqlite3_prepare_v2(db, sql, -1, &statement, nullptr) != SQLITE_OK)
@@ -421,7 +437,7 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
         const auto featureDistance = search_ranking::calculateDistance(referenceFeatures, candidateFeatures, similarVibe);
         float distance = featureDistance.total;
 
-        if (hasReferenceEmbedding)
+        if (useClapRanking)
         {
             const void* blob = sqlite3_column_blob(statement, 13);
             const int bytes = sqlite3_column_bytes(statement, 13);
@@ -430,7 +446,7 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
                 && embedding_codec::cosine(referenceEmbedding.data(), referenceNorm, blob, (size_t) bytes, cosine))
             {
                 const float clapDistance = static_cast<float>((1.0 - cosine) * 0.5);
-                distance = 0.65f * clapDistance + 0.35f * distance;
+                distance = search_ranking::combineWithClap(featureDistance.total, clapDistance);
             }
         }
 
@@ -539,7 +555,9 @@ void LibraryManager::startScan()
         filesFound = 0;
         foldersVisited = 0;
         indexedFiles = 0;
-        statusText = "Opening local index...";
+        statusText = clapEngine != nullptr && clapEngine->isReady()
+            ? "Opening index and preparing CLAP embeddings..."
+            : "Opening local index...";
     }
     startThread();
 }
@@ -978,6 +996,16 @@ void LibraryManager::run()
 
     sqlite3_close(db);
 
+    int embeddedSamples = 0;
+    if (clapEngine != nullptr && clapEngine->isReady())
+    {
+        Statement embeddingCount(db,
+            "SELECT COUNT(*) FROM samples WHERE scan_state=1 AND clap_version=2 "
+            "AND clap_embedding IS NOT NULL AND length(clap_embedding)=516;");
+        if (embeddingCount.valid() && sqlite3_step(embeddingCount.get()) == SQLITE_ROW)
+            embeddedSamples = sqlite3_column_int(embeddingCount.get(), 0);
+    }
+
     const bool cancelled = threadShouldExit();
     juce::String finalStatus;
     if (error.isNotEmpty())
@@ -986,7 +1014,11 @@ void LibraryManager::run()
         finalStatus = "Index cancelled. Indexed " + juce::String(totalIndexed) + " files.";
     else
         finalStatus = "Index complete. " + juce::String(totalFound) + " audio files, "
-            + juce::String(totalIndexed) + " indexed. Database: " + databaseFile.getFileName();
+            + juce::String(totalIndexed) + " indexed. "
+            + (clapEngine != nullptr && clapEngine->isReady()
+                ? "CLAP embeddings: " + juce::String(embeddedSamples) + ". "
+                : "DSP-only index. ")
+            + "Database: " + databaseFile.getFileName();
 
     setStatus(finalStatus, totalFound, totalFolders, totalIndexed);
     const juce::ScopedLock guard(lock);

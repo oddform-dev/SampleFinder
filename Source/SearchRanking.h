@@ -37,6 +37,13 @@ namespace search_ranking
         return std::clamp(value, 0.0f, 1.0f);
     }
 
+    // CLAP supplies broad timbral similarity; DSP retains attack and envelope detail.
+    inline float combineWithClap(float dspDistance, float clapDistance)
+    {
+        constexpr float clapWeight = 0.65f;
+        return clapWeight * clamp01(clapDistance) + (1.0f - clapWeight) * clamp01(dspDistance);
+    }
+
     // The three band ratios form an energy distribution. Their L1 distance
     // ranges from 0 to 2, so divide by 2 to normalize it to [0, 1].
     inline DistanceBreakdown calculateDistance(const Features& reference,
