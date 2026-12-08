@@ -93,7 +93,8 @@ void WaveformView::paint(juce::Graphics& g)
 
     const float usableWidth = juce::jmax(1.0f, bounds.getWidth() - 18.0f);
     const float step = usableWidth / (float) peaks.size();
-    g.setColour(waveformColour);
+    g.setGradientFill(juce::ColourGradient(waveformColour.brighter(0.18f), bounds.getX(), centre,
+                                           waveformColour.darker(0.18f), bounds.getRight(), centre, false));
     for (size_t i = 0; i < peaks.size(); ++i)
     {
         const float x = bounds.getX() + 9.0f + (float) i * step;
@@ -105,9 +106,10 @@ void WaveformView::paint(juce::Graphics& g)
 SampleResultRow::SampleResultRow(std::function<void()> onPlay)
 {
     addAndMakeVisible(playButton);
-    playButton.setButtonText("▶");
+    playButton.setButtonText("PLAY");
     playButton.onClick = std::move(onPlay);
     styleButton(playButton);
+    waveform.setWaveformColour(juce::Colour(0xffffa9c2));
     addAndMakeVisible(waveform);
     addAndMakeVisible(filename);
     addAndMakeVisible(tags);
@@ -125,7 +127,7 @@ SampleResultRow::SampleResultRow(std::function<void()> onPlay)
 void SampleResultRow::setResult(const LibraryManager::SearchResult& result, int rank)
 {
     filename.setText(juce::String(rank) + ".  " + result.filename, juce::dontSendNotification);
-    tags.setText(result.category + "   •   " + juce::String(result.durationSeconds, 2) + " s",
+    tags.setText(result.category + "   |   " + juce::String(result.durationSeconds, 2) + " s",
                  juce::dontSendNotification);
     score.setText(juce::String(result.score, 1) + "%", juce::dontSendNotification);
     playButton.setSamplePath(result.path);
@@ -271,6 +273,7 @@ SampleFinderAudioProcessorEditor::SampleFinderAudioProcessorEditor(SampleFinderA
         referenceWaveform.setFile(initialSearch.referenceFile);
     }
     displayedResults = initialSearch.results;
+    resized();
     refreshResults();
     refreshLibraryStatus();
     timerCallback();
@@ -322,7 +325,7 @@ void SampleFinderAudioProcessorEditor::timerCallback()
         refreshResults();
         if (search.finished)
             status.setText(search.error.isNotEmpty() ? "Search error: " + search.error
-                : "Search complete  •  " + juce::String(search.results.size()) + " matches", juce::dontSendNotification);
+                : "Search complete  |  " + juce::String(search.results.size()) + " matches", juce::dontSendNotification);
     }
 
     if (search.running)
@@ -394,15 +397,25 @@ void SampleFinderAudioProcessorEditor::playResult(int index)
 
 void SampleFinderAudioProcessorEditor::refreshResults()
 {
+    constexpr int rowHeight = 68;
+    constexpr int rowGap = 7;
+    const int contentWidth = juce::jmax(1, resultsViewport.getWidth());
+    const int contentHeight = juce::jmax(resultsViewport.getHeight(),
+        (int) resultRows.size() * (rowHeight + rowGap));
+    resultsContent.setSize(contentWidth, contentHeight);
+
     for (int i = 0; i < (int) resultRows.size(); ++i)
     {
+        auto& row = *resultRows[(size_t) i];
+        row.setBounds(0, i * (rowHeight + rowGap), contentWidth, rowHeight);
         if (i < displayedResults.size())
         {
-            resultRows[(size_t) i]->setResult(displayedResults.getReference(i), i + 1);
-            resultRows[(size_t) i]->setVisible(true);
+            row.setResult(displayedResults.getReference(i), i + 1);
+            row.setVisible(true);
         }
-        else resultRows[(size_t) i]->setVisible(false);
+        else row.setVisible(false);
     }
+    resultsContent.resized();
     resultsContent.repaint();
     resultsViewport.repaint();
 }
