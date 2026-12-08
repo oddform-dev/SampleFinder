@@ -315,7 +315,14 @@ juce::Array<LibraryManager::SearchResult> LibraryManager::searchSimilar(
                 {
                     const double cosine = juce::jlimit(-1.0, 1.0, dot / std::sqrt(normA * normB));
                     const float clapDistance = static_cast<float>((1.0 - cosine) * 0.5);
-                    distance = 0.65f * clapDistance + 0.35f * distance;
+
+                    // CLAP is useful for broad sound identity, but its embedding similarity
+                    // can rank a spectrally dull kick above a brighter, timbrally closer one.
+                    // Keep the embedding as a supporting signal and explicitly preserve
+                    // high-frequency energy similarity in the hybrid distance.
+                    const float brightnessDistance = std::abs(high - reference.highRatio);
+                    const float dspWithBrightness = 0.80f * distance + 0.20f * brightnessDistance;
+                    distance = 0.35f * clapDistance + 0.65f * dspWithBrightness;
                 }
             }
         }
