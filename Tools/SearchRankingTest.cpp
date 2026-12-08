@@ -64,6 +64,11 @@ int main()
     if (!near(spectral.brightness, 1.0f) || !near(spectral.texture, 1.0f))
         return fail("Spectral brightness and texture distances must be independently normalized.");
 
+    if (!near(search_ranking::combineWithClap(0.8f, 0.2f), 0.41f))
+        return fail("Hybrid ranking must combine CLAP 65% and DSP 35%.");
+    if (!near(search_ranking::combineWithClap(-1.0f, 2.0f), 0.65f))
+        return fail("Hybrid ranking inputs must be clamped to [0, 1].");
+
     std::cout << "Search ranking normalization tests passed.\n";
     return 0;
 }
